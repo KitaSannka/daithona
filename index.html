@@ -68,6 +68,41 @@
           <a href="#admin-db" id="nav-admin-db" hidden>[ base de datos ]</a>
         </nav>
       </section>
+
+      <!-- Apartado de ayuda con preguntas frecuentes debajo de navegación -->
+      <section id="ayuda-lateral" aria-label="Ayuda y preguntas frecuentes">
+        <h2>ayuda</h2>
+        <div class="ayuda-lista">
+          <details class="faq-item">
+            <summary>¿qué es el foro libre?</summary>
+            <p>es el tablón general donde cualquiera puede abrir hilos y comentar sin elegir un tablero específico.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿qué son los tableros?</summary>
+            <p>son categorías temáticas creadas por la comunidad para agrupar publicaciones sobre un mismo tema.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿qué es una bitácora?</summary>
+            <p>es un artículo o crónica personal donde solo el autor puede seguir agregando partes abajo como un hilo, y decide si permite comentarios al final.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿necesito cuenta para participar?</summary>
+            <p>no, puedes publicar y responder como invitado, o crear una cuenta para tener perfil, avatar, banner y guardar tus posteos.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿cómo funcionan los amigos y chats?</summary>
+            <p>envía una solicitud desde cualquier publicación o en [ agregar amigos ]; al aceptarse se habilita el chat privado.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿cómo funciona la privacidad?</summary>
+            <p>en "tu sesión" puedes bloquear solicitudes de amistad o poner tu cuenta en privado para que solo tus amigos vean lo que publicas.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿cómo busco por fecha o palabra?</summary>
+            <p>usa el buscador superior o haz clic en los días resaltados del calendario para filtrar publicaciones de ese día.</p>
+          </details>
+        </div>
+      </section>
     </aside>
 
     <!-- ========== CENTRO: CONTENIDO PRINCIPAL ========== -->
@@ -297,6 +332,7 @@
           <form id="form-crear">
             <div id="tipo-creacion" role="tablist" aria-label="Tipo de creación">
               <button type="button" id="tab-tipo-post" class="tab-creacion activo" role="tab" aria-selected="true">nuevo post</button>
+              <button type="button" id="tab-tipo-bitacora" class="tab-creacion" role="tab" aria-selected="false">nueva bitácora</button>
               <button type="button" id="tab-tipo-tablero" class="tab-creacion" role="tab" aria-selected="false">nuevo tablero</button>
               <input type="hidden" name="tipo" id="input-tipo" value="post">
             </div>
@@ -310,6 +346,13 @@
                 <select id="select-tablero" name="tablero">
                   <option value="">foro libre (general)</option>
                 </select>
+              </label>
+            </div>
+
+            <div id="campo-opciones-bitacora" class="bitacora-opcion-box" hidden>
+              <label class="check-inline">
+                <input type="checkbox" id="bitacora-permite-comentarios" checked>
+                permitir que otros usuarios comenten al final de esta bitácora
               </label>
             </div>
 
@@ -361,6 +404,38 @@
         </div>
 
         <div id="hilo-post"></div>
+
+        <!-- Continuaciones exclusivas del autor cuando es una bitácora -->
+        <div id="bitacora-entregas-lista" hidden></div>
+
+        <!-- Formulario exclusivo del autor para continuar su bitácora -->
+        <details id="continuar-bitacora" hidden open>
+          <summary>[ + agregar continuación a esta bitácora ]</summary>
+          <form id="form-continuar-bitacora">
+            <label>nueva parte / actualización (máx. 5000 caracteres):
+              <textarea id="b-contenido" name="contenido" rows="4" maxlength="5000" placeholder="continúa narrando la historia o noticia..."></textarea>
+              <span class="campo-ayuda" id="b-contador">0 / 5000</span>
+            </label>
+
+            <div class="campo-archivo">
+              <label for="b-imagen">imagen para esta entrega (opcional, máx. 2 mb):</label>
+              <input type="file" id="b-imagen" name="imagen" accept="image/jpeg,image/png,image/webp,image/gif">
+              <div id="b-preview-box" class="form-preview" hidden>
+                <img id="b-preview-img" src="" alt="Vista previa de entrega">
+                <a href="#" id="b-quitar-img" class="btn-borrar">[ quitar imagen ]</a>
+              </div>
+            </div>
+
+            <div class="form-acciones-pie">
+              <button type="submit" id="btn-continuar-bitacora">publicar continuación</button>
+            </div>
+          </form>
+        </details>
+
+        <!-- Separador y zona de comentarios de lectores -->
+        <div id="zona-comentarios-titulo" class="sub-titulo" hidden>comentarios de los lectores</div>
+        <p id="aviso-comentarios-cerrados" class="vacio" hidden>el autor desactivó los comentarios en esta bitácora.</p>
+
         <div id="hilo-respuestas"></div>
 
         <details id="responder" open>
