@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="estilos.css?v=13">
+  <link rel="stylesheet" href="estilos.css?v=14">
 </head>
 <body>
 
@@ -236,7 +236,7 @@
         </div>
       </section>
 
-      <!-- 1D. Vista de Base de Datos (Solo Administrador #admin-db) -->
+      <!-- 1D. Vista de Base de Datos (Solo Cuenta Administradora #admin-db) -->
       <section id="vista-admin-db" hidden aria-label="Base de datos de administración">
         <div class="barra-superior-vista">
           <a href="#" id="volver-desde-admin-db">&lt; volver al foro</a>
@@ -374,7 +374,7 @@
 
     </main>
 
-    <!-- ========== DERECHA: TABLEROS + SESIÓN + PRIVACIDAD + ADMIN ========== -->
+    <!-- ========== DERECHA: TABLEROS + SESIÓN + PRIVACIDAD ========== -->
     <aside id="columna-derecha" aria-label="Tableros y sesión">
       <section id="tableros">
         <h2>tableros</h2>
@@ -385,7 +385,7 @@
         <ul id="lista-tableros"></ul>
       </section>
 
-      <!-- Panel ordenado de sesión, privacidad y modo administrador discreto -->
+      <!-- Panel ordenado de sesión y privacidad -->
       <section id="panel-usuario">
         <h2>tu sesión</h2>
 
@@ -412,17 +412,11 @@
           <a href="#" id="toggle-privacidad">[ ocultar ]</a>
         </div>
 
-        <div class="sesion-admin-zona">
+        <!-- Visible únicamente cuando inicias sesión con tu cuenta administradora -->
+        <div id="sesion-admin-zona" class="sesion-admin-zona" hidden>
           <p id="estado-admin">
-            <a href="#" id="btn-modo-admin">[ modo admin ]</a>
+            <strong>modo admin activo</strong> · <a href="#admin-db">[ base de datos ]</a>
           </p>
-          <form id="form-admin" hidden>
-            <input type="password" id="admin-pass" placeholder="clave admin..." aria-label="Clave de administrador">
-            <div class="admin-botones">
-              <button type="submit">entrar</button>
-              <a href="#" id="cancelar-admin">[ cancelar ]</a>
-            </div>
-          </form>
         </div>
       </section>
     </aside>
@@ -437,6 +431,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=13"></script>
+  <script src="app.js?v=14"></script>
 </body>
 </html>
