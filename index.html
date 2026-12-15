@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>daithona</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="estilos.css?v=5">
+</head>
+<body>
+
+  <!-- ====================== CABECERA ====================== -->
+  <header id="cabecera">
+    <h1><a href="#" id="logo">daithona</a></h1>
+  </header>
+
+  <div id="contenedor">
+
+    <!-- ========== IZQUIERDA: CALENDARIO + BÚSQUEDA ========== -->
+    <aside id="columna-izquierda">
+
+      <section id="calendario">
+        <h2>calendario</h2>
+        <p><strong id="cal-titulo"></strong></p>
+        <table>
+          <thead>
+            <tr><th>d</th><th>l</th><th>m</th><th>m</th><th>j</th><th>v</th><th>s</th></tr>
+          </thead>
+          <!-- El JavaScript genera los días aquí -->
+          <tbody id="cal-cuerpo"></tbody>
+        </table>
+        <p>
+          <a href="#" id="cal-anterior">&lt; anterior</a> |
+          <a href="#" id="cal-hoy">este mes</a> |
+          <a href="#" id="cal-siguiente">siguiente &gt;</a>
+        </p>
+      </section>
+
+      <section id="busqueda">
+        <h2>buscar</h2>
+        <form id="form-busqueda">
+          <label for="q">palabra clave:</label>
+          <input type="search" id="q" name="q" placeholder="buscar posts...">
+          <button type="submit">buscar</button>
+        </form>
+      </section>
+
+    </aside>
+
+    <!-- ========== CENTRO ========== -->
+    <main id="centro">
+
+      <!-- Cabecera de un tablero (solo visible dentro de un tablero) -->
+      <section id="info-tablero" hidden></section>
+
+      <!-- Crear post o tablero -->
+      <section id="crear">
+        <details>
+          <summary><strong>[ crear ]</strong></summary>
+
+          <form id="form-crear">
+            <fieldset>
+              <legend>¿qué quieres crear? (obligatorio)</legend>
+              <label><input type="radio" name="tipo" value="post" required checked> post</label>
+              <label><input type="radio" name="tipo" value="tablero" required> tablero</label>
+            </fieldset>
+
+            <p>
+              <label for="nombre">nombre (opcional):</label><br>
+              <input type="text" id="nombre" name="nombre" maxlength="30" placeholder="anónimo">
+            </p>
+            <p>
+              <label for="titulo">título:</label><br>
+              <input type="text" id="titulo" name="titulo" maxlength="100" required>
+            </p>
+            <p>
+              <label for="contenido">descripción o contenido:</label><br>
+              <textarea id="contenido" name="contenido" rows="6" required></textarea>
+            </p>
+            <p>
+              <label for="thumbnail">imagen / thumbnail (recomendado):</label><br>
+              <input type="file" id="thumbnail" name="thumbnail" accept="image/*">
+            </p>
+            <p>
+              <button type="submit">publicar</button>
+              <button type="reset">limpiar</button>
+            </p>
+          </form>
+        </details>
+      </section>
+
+      <!-- Aviso de filtro activo (día o búsqueda) -->
+      <section id="filtro" hidden>
+        <span id="filtro-texto"></span>
+        <a href="#" id="quitar-filtro">[ quitar filtro ]</a>
+      </section>
+
+      <!-- Lista de posts -->
+      <section id="feed">
+        <h2 id="feed-titulo">posts recientes</h2>
+        <div id="resultados-tableros"></div>
+        <div id="lista-posts"></div>
+      </section>
+
+      <nav id="paginacion" hidden></nav>
+
+      <!-- Vista de un hilo (post + respuestas) -->
+      <section id="hilo" hidden>
+        <p><a href="#" id="volver">&lt; volver</a></p>
+        <div id="hilo-post"></div>
+        <div id="hilo-respuestas"></div>
+
+        <details class="desplegable" id="responder" open>
+          <summary><strong>[ responder ]</strong></summary>
+          <form id="form-responder">
+            <p id="responder-a" hidden>
+              <strong id="responder-a-texto"></strong>
+              <a href="#" id="cancelar-respuesta">[ cancelar ]</a>
+            </p>
+            <p>
+              <label for="r-nombre">nombre (opcional):</label><br>
+              <input type="text" id="r-nombre" name="nombre" maxlength="30" placeholder="anónimo">
+            </p>
+            <p>
+              <label for="r-comentario">comentario:</label><br>
+              <textarea id="r-comentario" name="comentario" rows="5" required></textarea>
+            </p>
+            <p>
+              <label for="r-imagen">imagen (opcional):</label><br>
+              <input type="file" id="r-imagen" name="imagen" accept="image/*">
+            </p>
+            <p><button type="submit">responder</button></p>
+          </form>
+        </details>
+      </section>
+
+    </main>
+
+    <!-- ========== DERECHA: TABLEROS ========== -->
+    <aside id="columna-derecha">
+      <section id="tableros">
+        <h2>tableros</h2>
+        <p id="orden-tableros">
+          <a href="#" data-orden="recientes">recientes</a> |
+          <a href="#" data-orden="populares">populares</a>
+        </p>
+        <ul id="lista-tableros"></ul>
+      </section>
+    </aside>
+
+  </div>
+
+  <script src="app.js?v=5"></script>
+</body>
+</html>
