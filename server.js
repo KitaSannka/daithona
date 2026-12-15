@@ -137,7 +137,7 @@ async function obtenerSiguienteNo() {
 // 4. Middlewares para servir el frontend y las imágenes
 app.use(express.json());
 app.use('/uploads', express.static(UPLOADS_DIR));
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(__dirname));
 
 // 5. Rutas de la API
 
