@@ -1,6 +1,6 @@
 /* =====================================================
    DAITHONA - app.js
-   Conectado al backend con Tokens, Admin y Mensajes Privados
+   Conectado al backend con Privacidad, Admin y Chat MP
    ===================================================== */
 (function () {
   'use strict';
@@ -8,10 +8,10 @@
   var POR_PAGINA = 10;
   var MAX_TABLEROS = 15;
   var MAX_IMAGEN_BYTES = 2 * 1024 * 1024; // 2 MB
+  var MAX_MP_CHARS = 500;
   var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
                'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
-  // Token único anónimo guardado en el navegador del usuario
   function obtenerTokenUsuario() {
     var t = localStorage.getItem('daithona_token');
     if (!t || t.length < 16) {
@@ -35,14 +35,22 @@
     anio: hoy.getFullYear(),
     cargando: true,
     miId: null,
+    verMiId: false,
+    ocultarMp: false,
     chatActivo: null,
+    chatTitulo: '',
     pendientes: [],
     contactos: []
   };
+
   var ambitoPrevio;
   var hiloActual;
   var datos = { posts: [], tableros: [] };
   var intervaloChat = null;
+  var solicitudChatSeq = 0;
+  var ultimoMsgIdChat = 0;
+  var chatRenderizadoPara = null;
+  var enviandoMP = false;
 
   function headersAuth(extra) {
     var h = Object.assign({ 'x-user-token': USER_TOKEN }, extra || {});
@@ -51,22 +59,26 @@
   }
 
   /* ---------- Comunicación con la API ---------- */
-  async function cargarDatosDesdeServidor() {
-    estado.cargando = true;
-    render();
+  async function cargarDatosDesdeServidor(silencioso) {
+    if (!silencioso) {
+      estado.cargando = true;
+      render();
+    }
     try {
-      var res = await fetch('/api/datos');
+      var res = await fetch('/api/datos', { headers: headersAuth() });
       if (!res.ok) throw new Error('Error al obtener datos');
       var json = await res.json();
       datos.tableros = json.tableros || [];
       datos.posts = json.posts || [];
     } catch (e) {
-      mostrarAviso($('feed'), 'no se pudo conectar con el servidor. recarga la página.', true);
+      if (!silencioso) {
+        mostrarAviso($('feed'), 'no se pudo conectar con el servidor. recarga la página.', true);
+      }
     } finally {
       estado.cargando = false;
       render();
     }
-    cargarBandejaMP();
+    if (!silencioso) cargarBandejaMP();
   }
 
   async function cargarBandejaMP() {
@@ -75,8 +87,18 @@
       if (!res.ok) return;
       var json = await res.json();
       estado.miId = json.miId;
+      estado.ocultarMp = Boolean(json.ocultarMp);
       estado.pendientes = json.pendientes || [];
       estado.contactos = json.contactos || [];
+
+      // Si el chat abierto fue eliminado por el otro usuario, cerrarlo limpiamente
+      if (estado.chatActivo) {
+        var sigueActivo = estado.contactos.some(function (c) { return c.otro_id === estado.chatActivo; });
+        if (!sigueActivo && estado.contactos.length >= 0) {
+          cerrarChatMP();
+        }
+      }
+
       renderPanelUsuario();
       renderPanelMP();
     } catch (e) {}
@@ -204,14 +226,14 @@
     }
   }
 
-  async function enviarSolicitudMP(paraId) {
+  async function enviarSolicitudMP(tipo, no) {
     var miNombre = ($('nombre') && $('nombre').value.trim()) ||
                    ($('r-nombre') && $('r-nombre').value.trim()) || 'anónimo';
     try {
       var res = await fetch('/api/mp/solicitar', {
         method: 'POST',
         headers: headersAuth({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ paraId: paraId, miNombre: miNombre })
+        body: JSON.stringify({ tipo: tipo, no: no, miNombre: miNombre })
       });
       var data = await res.json();
       mostrarAviso($('centro'), data.mensaje || data.error, !res.ok);
@@ -221,27 +243,26 @@
     }
   }
 
-  /* ---------- Dibujar ---------- */
-  function meta(nombre, autorId, fecha, no, tipoItem, postPadreNo) {
+  /* ---------- Dibujar Metadatos (SIN IDs públicos) ---------- */
+  function meta(item, no, tipoItem, postPadreNo) {
     var partes = [
       'por ',
-      el('strong', { texto: nombre }),
-      autorId ? el('span', { clase: 'user-id', texto: '#' + autorId }) : '',
-      ' · ' + formatoFecha(fecha) + ' · no.' + no
+      el('strong', { texto: item.nombre }),
+      ' · ' + formatoFecha(item.fecha) + ' · no.' + no
     ];
 
-    // Botón para mandar solicitud de chat privado si es otro usuario
-    if (autorId && estado.miId && autorId !== estado.miId) {
+    // Botón [ + mp ] solo si el autor tiene privacidad abierta y no eres tú
+    if (item.permite_mp && tipoItem) {
       var btnCon = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp ]' });
       btnCon.addEventListener('click', function (e) {
         e.preventDefault();
-        enviarSolicitudMP(autorId);
+        enviarSolicitudMP(tipoItem, no);
       });
       partes.push(btnCon);
     }
 
-    // Botón [ borrar ] si es el autor del mensaje o si eres Administrador
-    var puedeBorrar = Boolean(adminKey) || (autorId && estado.miId && autorId === estado.miId);
+    // Botón [ borrar ] si es tuyo o si tienes modo Admin activo
+    var puedeBorrar = Boolean(adminKey) || Boolean(item.es_mio);
     if (puedeBorrar && tipoItem) {
       var btnDel = el('a', { href: '#', clase: 'btn-borrar', texto: '[ borrar ]' });
       btnDel.addEventListener('click', function (e) {
@@ -291,13 +312,23 @@
 
   function renderPanelUsuario() {
     if ($('mi-id-texto')) {
-      $('mi-id-texto').textContent = estado.miId ? '#' + estado.miId : 'cargando...';
+      if (!estado.miId) $('mi-id-texto').textContent = '•••••';
+      else $('mi-id-texto').textContent = estado.verMiId ? '#' + estado.miId : '•••••';
     }
+    if ($('toggle-ver-id')) {
+      $('toggle-ver-id').textContent = estado.verMiId ? '[ ocultar ]' : '[ ver ]';
+    }
+    if ($('toggle-privacidad')) {
+      $('toggle-privacidad').textContent = estado.ocultarMp
+        ? '[ privacidad: oculta ]'
+        : '[ privacidad: visible ]';
+    }
+
     var est = $('estado-admin');
     if (!est) return;
     est.innerHTML = '';
     if (adminKey) {
-      est.appendChild(el('strong', { texto: 'modo admin activo ' }));
+      est.appendChild(el('strong', { texto: 'admin activo ' }));
       var salir = el('a', { href: '#', texto: '[ salir ]' });
       salir.addEventListener('click', function (e) {
         e.preventDefault();
@@ -349,7 +380,7 @@
         });
 
         solDiv.appendChild(el('div', { clase: 'mp-item' }, [
-          el('span', { texto: s.de_nombre + ' (#' + s.de_id + ') ' }),
+          el('span', { texto: 'de ' + s.de_nombre + ' ' }),
           btnOk, ' ', btnNo
         ]));
       });
@@ -361,7 +392,8 @@
     } else {
       conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'chats activos:' }));
       estado.contactos.forEach(function (c) {
-        var a = el('a', { href: '#', texto: 'abrir chat: ' + c.etiqueta });
+        var a = el('a', { href: '#', texto: 'abrir ' + c.etiqueta });
+        if (estado.chatActivo === c.otro_id) a.style.fontWeight = 'bold';
         a.addEventListener('click', function (e) {
           e.preventDefault();
           abrirChatMP(c.otro_id, c.etiqueta);
@@ -371,33 +403,124 @@
     }
   }
 
-  async function abrirChatMP(otroId, etiqueta) {
-    estado.chatActivo = otroId;
-    $('mp-chat-box').hidden = false;
-    $('mp-chat-titulo').textContent = etiqueta;
-    await refrescarMensajesChat();
-    if (intervaloChat) clearInterval(intervaloChat);
-    intervaloChat = setInterval(function () {
-      if (estado.chatActivo) refrescarMensajesChat();
-    }, 4000);
+  /* ---------- Chat Privado Separado (Centro) ---------- */
+  function limpiarImagenMP() {
+    if ($('mp-imagen')) $('mp-imagen').value = '';
+    if ($('mp-preview-box')) $('mp-preview-box').hidden = true;
+    if ($('mp-preview-nombre')) $('mp-preview-nombre').textContent = '';
   }
 
-  async function refrescarMensajesChat() {
-    if (!estado.chatActivo) return;
-    try {
-      var res = await fetch('/api/mp/chat/' + estado.chatActivo, { headers: headersAuth() });
-      if (!res.ok) return;
-      var data = await res.json();
-      var caja = $('mp-chat-mensajes');
-      caja.innerHTML = '';
-      (data.mensajes || []).forEach(function (m) {
-        var esMio = m.de_id === estado.miId;
-        caja.appendChild(el('div', { clase: 'mp-msg ' + (esMio ? 'mio' : 'otro') }, [
-          el('strong', { texto: (esMio ? 'tú' : '#' + m.de_id) + ': ' }),
-          m.contenido
-        ]));
+  function actualizarContadorMP() {
+    var inp = $('mp-input');
+    var cnt = $('mp-contador');
+    if (!inp || !cnt) return;
+    var len = inp.value.length;
+    cnt.textContent = len + ' / ' + MAX_MP_CHARS;
+    cnt.className = len >= MAX_MP_CHARS ? 'limite' : '';
+  }
+
+  function cerrarChatMP() {
+    solicitudChatSeq++;
+    estado.chatActivo = null;
+    estado.chatTitulo = '';
+    chatRenderizadoPara = null;
+    ultimoMsgIdChat = 0;
+    if (intervaloChat) {
+      clearInterval(intervaloChat);
+      intervaloChat = null;
+    }
+    if ($('mp-chat-box')) $('mp-chat-box').hidden = true;
+    limpiarImagenMP();
+    renderPanelMP();
+  }
+
+  async function abrirChatMP(otroId, etiqueta) {
+    solicitudChatSeq++;
+    estado.chatActivo = otroId;
+    estado.chatTitulo = etiqueta;
+    chatRenderizadoPara = otroId;
+    ultimoMsgIdChat = 0;
+
+    $('mp-chat-box').hidden = false;
+    $('mp-chat-titulo').textContent = 'chat privado · ' + etiqueta;
+    $('mp-chat-mensajes').innerHTML = '<p class="vacio">cargando mensajes...</p>';
+    $('mp-input').value = '';
+    actualizarContadorMP();
+    limpiarImagenMP();
+    renderPanelMP();
+
+    $('mp-chat-box').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    await refrescarMensajesChat(true);
+
+    if (intervaloChat) clearInterval(intervaloChat);
+    intervaloChat = setInterval(function () {
+      if (estado.chatActivo) refrescarMensajesChat(false);
+    }, 3500);
+  }
+
+  function crearNodoMensajeMP(m) {
+    var hijos = [
+      el('span', { clase: 'mp-msg-autor', texto: (m.es_mio ? 'tú' : 'contacto') + ' · ' + formatoFecha(m.fecha) })
+    ];
+    if (m.contenido) {
+      hijos.push(document.createTextNode(m.contenido));
+    }
+    if (m.imagen) {
+      var img = el('img', { src: m.imagen, alt: 'imagen adjunta', class: 'mp-msg-img' });
+      img.addEventListener('click', function () {
+        var w = window.open();
+        if (w) {
+          w.document.write('<img src="' + m.imagen + '" style="max-width:100%;height:auto;">');
+        }
       });
-      caja.scrollTop = caja.scrollHeight;
+      hijos.push(img);
+    }
+    return el('div', { clase: 'mp-msg ' + (m.es_mio ? 'mio' : 'otro') }, hijos);
+  }
+
+  async function refrescarMensajesChat(forzarScroll) {
+    var destino = estado.chatActivo;
+    if (!destino) return;
+    var seq = solicitudChatSeq;
+
+    try {
+      var res = await fetch('/api/mp/chat/' + destino, { headers: headersAuth() });
+      if (seq !== solicitudChatSeq || estado.chatActivo !== destino) return;
+      if (!res.ok) {
+        if (res.status === 403) cerrarChatMP();
+        return;
+      }
+      var data = await res.json();
+      if (seq !== solicitudChatSeq || estado.chatActivo !== destino) return;
+
+      var lista = data.mensajes || [];
+      var caja = $('mp-chat-mensajes');
+      var estabaAbajo = (caja.scrollHeight - caja.scrollTop - caja.clientHeight) < 80;
+
+      // Si es la primera carga de este chat, limpiar mensaje de "cargando..."
+      if (ultimoMsgIdChat === 0) {
+        caja.innerHTML = '';
+        if (!lista.length) {
+          caja.appendChild(el('p', { clase: 'vacio', texto: 'no hay mensajes aún. ¡di hola!' }));
+          return;
+        }
+      }
+
+      // Agregar solo los mensajes nuevos para no hacer parpadear las imágenes
+      var nuevos = lista.filter(function (m) { return m.id > ultimoMsgIdChat; });
+      if (nuevos.length > 0) {
+        var placeholderVacio = caja.querySelector('.vacio');
+        if (placeholderVacio) placeholderVacio.remove();
+
+        nuevos.forEach(function (m) {
+          caja.appendChild(crearNodoMensajeMP(m));
+          if (m.id > ultimoMsgIdChat) ultimoMsgIdChat = m.id;
+        });
+
+        if (forzarScroll || estabaAbajo) {
+          caja.scrollTop = caja.scrollHeight;
+        }
+      }
     } catch (e) {}
   }
 
@@ -439,7 +562,7 @@
     var cuerpo = el('div', { clase: 'cuerpo' });
     if (t.thumb) cuerpo.appendChild(el('img', { src: t.thumb, alt: '', clase: 'tablero-banner' }));
     cuerpo.appendChild(el('h2', { texto: t.titulo }));
-    cuerpo.appendChild(meta(t.nombre, t.autor_id, t.fecha, t.no, 'tablero'));
+    cuerpo.appendChild(meta(t, t.no, 'tablero'));
     cuerpo.appendChild(el('p', { clase: 'contenido', texto: t.descripcion }));
     cuerpo.appendChild(el('p', {}, [el('a', { href: '#', texto: '< ir al foro libre' })]));
     c.appendChild(cuerpo);
@@ -501,7 +624,7 @@
     }
     art.appendChild(el('div', { clase: 'post-info' }, [
       el('h3', {}, [el('a', { href: '#hilo-' + p.no, texto: p.titulo })]),
-      meta(p.nombre, p.autor_id, p.fecha, p.no, 'post'),
+      meta(p, p.no, 'post'),
       el('p', { clase: 'post-resumen contenido', texto: resumen }),
       el('p', {}, [
         el('a', { href: '#hilo-' + p.no, texto: '[ responder ]' }),
@@ -645,7 +768,7 @@
     }
     art.appendChild(el('div', { clase: 'post-info' }, [
       el('h3', { texto: p.titulo }),
-      meta(p.nombre, p.autor_id, p.fecha, p.no, 'post'),
+      meta(p, p.no, 'post'),
       el('p', { clase: 'contenido', texto: p.contenido })
     ]));
     cont.appendChild(art);
@@ -654,7 +777,7 @@
     resp.innerHTML = '';
     function crearRespuesta(x, esPrincipal) {
       var d = el('div', { clase: 'respuesta', id: 'r-' + x.no }, [
-        meta(x.nombre, x.autor_id, x.fecha, x.no, 'respuesta', p.no)
+        meta(x, x.no, 'respuesta', p.no)
       ]);
       if (x.imagen) d.appendChild(el('img', { src: x.imagen, alt: '' }));
       d.appendChild(el('p', { clase: 'contenido', texto: x.contenido }));
@@ -732,6 +855,41 @@
     render();
   });
 
+  // Botón para ver / ocultar el propio ID
+  if ($('toggle-ver-id')) {
+    $('toggle-ver-id').addEventListener('click', function (e) {
+      e.preventDefault();
+      estado.verMiId = !estado.verMiId;
+      renderPanelUsuario();
+    });
+  }
+
+  // Botón para activar / desactivar privacidad de solicitudes MP
+  if ($('toggle-privacidad')) {
+    $('toggle-privacidad').addEventListener('click', async function (e) {
+      e.preventDefault();
+      var nuevoEstado = !estado.ocultarMp;
+      try {
+        var res = await fetch('/api/usuario/privacidad', {
+          method: 'POST',
+          headers: headersAuth({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ ocultar: nuevoEstado })
+        });
+        if (res.ok) {
+          estado.ocultarMp = nuevoEstado;
+          renderPanelUsuario();
+          mostrarAviso(
+            $('centro'),
+            nuevoEstado
+              ? 'privacidad activada: nadie podrá enviarte solicitudes de chat.'
+              : 'privacidad desactivada: otros usuarios pueden enviarte solicitudes mp.',
+            false
+          );
+        }
+      } catch (err) {}
+    });
+  }
+
   // Formulario de Admin
   if ($('form-admin')) {
     $('cancelar-admin').addEventListener('click', function (e) {
@@ -758,26 +916,119 @@
     });
   }
 
-  // Enviar mensaje privado
+  // Controles del Chat Privado (MP)
   if ($('form-mp-enviar')) {
     $('mp-cerrar-chat').addEventListener('click', function (e) {
       e.preventDefault();
-      estado.chatActivo = null;
-      $('mp-chat-box').hidden = true;
+      cerrarChatMP();
+    });
+
+    $('mp-eliminar-contacto').addEventListener('click', async function (e) {
+      e.preventDefault();
+      var btn = $('mp-eliminar-contacto');
+      if (btn.dataset.confirmado !== '1') {
+        btn.dataset.confirmado = '1';
+        btn.textContent = '[ ¿eliminar? clic de nuevo ]';
+        setTimeout(function () {
+          if (btn.parentNode) {
+            btn.dataset.confirmado = '';
+            btn.textContent = '[ eliminar contacto ]';
+          }
+        }, 3500);
+        return;
+      }
+      btn.dataset.confirmado = '';
+      btn.textContent = '[ eliminar contacto ]';
+      if (!estado.chatActivo) return;
+      await fetch('/api/mp/contacto/' + estado.chatActivo, {
+        method: 'DELETE',
+        headers: headersAuth()
+      });
+      cerrarChatMP();
+      cargarBandejaMP();
+    });
+
+    $('mp-input').addEventListener('input', actualizarContadorMP);
+
+    // Enviar con Enter (Shift + Enter para nueva línea)
+    $('mp-input').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        $('form-mp-enviar').requestSubmit();
+      }
+    });
+
+    $('mp-btn-imagen').addEventListener('click', function (e) {
+      e.preventDefault();
+      $('mp-imagen').click();
+    });
+
+    $('mp-imagen').addEventListener('change', function () {
+      var archivo = $('mp-imagen').files[0];
+      if (!archivo) {
+        limpiarImagenMP();
+        return;
+      }
+      if (archivo.size > MAX_IMAGEN_BYTES) {
+        mostrarAviso($('mp-chat-box'), 'la imagen pesa demasiado (máximo 2 mb).', true);
+        limpiarImagenMP();
+        return;
+      }
+      $('mp-preview-nombre').textContent = 'imagen: ' + archivo.name;
+      $('mp-preview-box').hidden = false;
+    });
+
+    $('mp-quitar-imagen').addEventListener('click', function (e) {
+      e.preventDefault();
+      limpiarImagenMP();
     });
 
     $('form-mp-enviar').addEventListener('submit', async function (e) {
       e.preventDefault();
-      if (!estado.chatActivo) return;
-      var txt = $('mp-input').value.trim();
-      if (!txt) return;
-      $('mp-input').value = '';
-      await fetch('/api/mp/chat/' + estado.chatActivo, {
-        method: 'POST',
-        headers: headersAuth({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ contenido: txt })
-      });
-      refrescarMensajesChat();
+      if (!estado.chatActivo || enviandoMP) return;
+
+      var txt = $('mp-input').value.trim().slice(0, MAX_MP_CHARS);
+      var archivo = $('mp-imagen').files[0];
+      if (!txt && !archivo) return;
+
+      if (archivo && archivo.size > MAX_IMAGEN_BYTES) {
+        mostrarAviso($('mp-chat-box'), 'la imagen pesa demasiado (máximo 2 mb).', true);
+        return;
+      }
+
+      enviandoMP = true;
+      $('mp-btn-enviar').disabled = true;
+      $('mp-btn-enviar').textContent = 'enviando...';
+
+      try {
+        var formData = new FormData();
+        formData.append('contenido', txt);
+        if (archivo) formData.append('imagen', archivo);
+
+        var destino = estado.chatActivo;
+        var res = await fetch('/api/mp/chat/' + destino, {
+          method: 'POST',
+          headers: headersAuth(),
+          body: formData
+        });
+        var data = await res.json();
+
+        if (!res.ok) {
+          mostrarAviso($('mp-chat-box'), data.error || 'no se pudo enviar el mensaje.', true);
+          return;
+        }
+
+        $('mp-input').value = '';
+        actualizarContadorMP();
+        limpiarImagenMP();
+        await refrescarMensajesChat(true);
+      } catch (err) {
+        mostrarAviso($('mp-chat-box'), 'error de red al enviar el mensaje.', true);
+      } finally {
+        enviandoMP = false;
+        $('mp-btn-enviar').disabled = false;
+        $('mp-btn-enviar').textContent = 'enviar';
+      }
     });
   }
 
@@ -917,6 +1168,6 @@
     rb.addEventListener('change', limpiarValidez);
   });
 
-  cargarDatosDesdeServidor();
+  cargarDatosDesdeServidor(false);
   setInterval(cargarBandejaMP, 10000);
 })();
