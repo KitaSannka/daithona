@@ -132,6 +132,29 @@ async function inicializarBD() {
   await pool.query(`INSERT INTO secuencia (id, ultimo_no) VALUES (1, 0) ON CONFLICT (id) DO NOTHING`);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS usuarios_registrados (
+      id SERIAL PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      username_lower TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      user_id TEXT NOT NULL UNIQUE,
+      avatar TEXT,
+      banner TEXT,
+      bio TEXT NOT NULL DEFAULT '',
+      creado_en TEXT NOT NULL
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS sesiones_cuenta (
+      token TEXT PRIMARY KEY,
+      usuario_id INTEGER NOT NULL REFERENCES usuarios_registrados(id) ON DELETE CASCADE,
+      creado_en TEXT NOT NULL
+    )
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS tableros (
       no INTEGER PRIMARY KEY,
       titulo TEXT NOT NULL UNIQUE,
@@ -205,8 +228,13 @@ async function inicializarBD() {
 
   // Columnas e índices adicionales compatibles con tablas previas
   await pool.query(`ALTER TABLE mensajes_privados ADD COLUMN IF NOT EXISTS imagen TEXT`);
+  await pool.query(`ALTER TABLE tableros ADD COLUMN IF NOT EXISTS autor_username TEXT`);
+  await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS autor_username TEXT`);
+  await pool.query(`ALTER TABLE respuestas ADD COLUMN IF NOT EXISTS autor_username TEXT`);
+
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_posts_bump ON posts (bump DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_posts_tablero ON posts (tablero)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_posts_username ON posts (LOWER(autor_username))`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_respuestas_post_no ON respuestas (post_no, no ASC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_mp_participantes ON mensajes_privados (de_id, para_id, id DESC)`);
 
@@ -218,7 +246,22 @@ async function obtenerSiguienteNo() {
   return res.rows[0].ultimo_no;
 }
 
-// Convierte el token secreto en un ID público corto de 5 caracteres
+// Hash seguro con scrypt nativo de Node.js (sin dependencias externas)
+function hashearPassword(password, saltExistente) {
+  const salt = saltExistente || crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { salt, hash };
+}
+
+function verificarPassword(password, salt, hashGuardado) {
+  const { hash } = hashearPassword(password, salt);
+  const a = Buffer.from(hash, 'hex');
+  const b = Buffer.from(hashGuardado, 'hex');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+// Convierte el token de invitado en un ID público corto de 5 caracteres
 function tokenAIdPublico(token) {
   if (!token || typeof token !== 'string') return null;
   const limpio = token.trim();
@@ -227,29 +270,53 @@ function tokenAIdPublico(token) {
   return crypto.createHash('sha256').update('daithona_salt_' + limpio).digest('hex').slice(0, 5);
 }
 
-// Comparación en tiempo constante para evitar timing attacks
-function esAdminValido(req) {
-  if (!ADMIN_KEY) return false;
-  const clave = String(req.headers['x-admin-key'] || (req.body && req.body.adminKey) || '').trim();
-  if (!clave) return false;
-  const bufA = Buffer.from(clave, 'utf8');
-  const bufB = Buffer.from(ADMIN_KEY, 'utf8');
-  if (bufA.length !== bufB.length) return false;
-  return crypto.timingSafeEqual(bufA, bufB);
+// Resuelve identidad: si hay sesión de cuenta válida usa su user_id y username; si no, modo invitado
+async function resolverActor(req) {
+  const sessionToken = String(req.headers['x-session-token'] || '').trim();
+  if (sessionToken) {
+    const res = await pool.query(
+      `SELECT u.id, u.username, u.user_id, u.avatar, u.banner, u.bio, u.creado_en
+       FROM sesiones_cuenta s
+       JOIN usuarios_registrados u ON u.id = s.usuario_id
+       WHERE s.token = $1`,
+      [sessionToken]
+    );
+    if (res.rows[0]) {
+      const u = res.rows[0];
+      return {
+        esCuenta: true,
+        cuentaId: u.id,
+        username: u.username,
+        userId: u.user_id,
+        avatar: u.avatar,
+        banner: u.banner,
+        bio: u.bio,
+        creadoEn: u.creado_en,
+        authToken: 'acc_' + u.id
+      };
+    }
+  }
+
+  const guestToken = String(req.headers['x-user-token'] || '').trim();
+  const guestId = tokenAIdPublico(guestToken);
+  if (!guestId) return null;
+
+  return {
+    esCuenta: false,
+    cuentaId: null,
+    username: null,
+    userId: guestId,
+    avatar: null,
+    banner: null,
+    bio: '',
+    creadoEn: null,
+    authToken: guestToken
+  };
 }
 
-// 5. Middlewares globales y cabeceras básicas de seguridad
-app.disable('x-powered-by');
-app.use((_req, res, next) => {
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  next();
-});
-app.use(express.json({ limit: '64kb' }));
-app.use(express.static(__dirname));
-
-// 6. Rutas de Administrador y Privacidad
+// Comparación en tiempo constante para evitar timing attacks
+function esAdminValido(req) {
+// 6. Rutas de Administrador, Cuentas, Perfiles y Privacidad
 app.post('/api/admin/verificar', limitadorAdmin, (req, res) => {
   if (!ADMIN_KEY) {
     return res.status(503).json({
@@ -260,17 +327,252 @@ app.post('/api/admin/verificar', limitadorAdmin, (req, res) => {
   return res.status(401).json({ error: 'Clave de administrador incorrecta.' });
 });
 
+// Registro de nueva cuenta permanente
+app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
+  try {
+    const username = String(req.body.username || '').trim();
+    const password = String(req.body.password || '');
+
+    if (!/^[a-zA-Z0-9_]{3,20}$/.test(username)) {
+      return res.status(400).json({
+        error: 'El usuario debe tener entre 3 y 20 caracteres (solo letras, números o guion bajo).'
+      });
+    }
+    if (password.length < 6 || password.length > 100) {
+      return res.status(400).json({
+        error: 'La contraseña debe tener entre 6 y 100 caracteres.'
+      });
+    }
+
+    const existe = await pool.query(
+      'SELECT id FROM usuarios_registrados WHERE username_lower = $1',
+      [username.toLowerCase()]
+    );
+    if (existe.rows.length > 0) {
+      return res.status(409).json({ error: 'Ese nombre de usuario ya está ocupado.' });
+    }
+
+    const { salt, hash } = hashearPassword(password);
+    const userId = crypto.createHash('sha256')
+      .update('daithona_account_' + username.toLowerCase() + '_' + Date.now())
+      .digest('hex')
+      .slice(0, 5);
+    const creadoEn = new Date().toISOString();
+
+    const ins = await pool.query(
+      `INSERT INTO usuarios_registrados (username, username_lower, password_hash, password_salt, user_id, creado_en)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, username, user_id, avatar, banner, bio, creado_en`,
+      [username, username.toLowerCase(), hash, salt, userId, creadoEn]
+    );
+    const usuario = ins.rows[0];
+
+    const sessionToken = 'sess_' + crypto.randomBytes(24).toString('hex');
+    await pool.query(
+      'INSERT INTO sesiones_cuenta (token, usuario_id, creado_en) VALUES ($1, $2, $3)',
+      [sessionToken, usuario.id, creadoEn]
+    );
+
+    res.status(201).json({
+      sessionToken,
+      cuenta: {
+        username: usuario.username,
+        userId: usuario.user_id,
+        avatar: usuario.avatar,
+        banner: usuario.banner,
+        bio: usuario.bio,
+        creadoEn: usuario.creado_en
+      }
+    });
+  } catch (err) {
+    console.error('Error en registro:', err);
+    res.status(500).json({ error: 'No se pudo crear la cuenta.' });
+  }
+});
+
+// Inicio de sesión
+app.post('/api/auth/login', limitadorAdmin, async (req, res) => {
+  try {
+    const username = String(req.body.username || '').trim();
+    const password = String(req.body.password || '');
+
+    if (!username || !password) {
+      return res.status(400).json({ error: 'Completa usuario y contraseña.' });
+    }
+
+    const uRes = await pool.query(
+      'SELECT * FROM usuarios_registrados WHERE username_lower = $1',
+      [username.toLowerCase()]
+    );
+    const usuario = uRes.rows[0];
+    if (!usuario || !verificarPassword(password, usuario.password_salt, usuario.password_hash)) {
+      return res.status(401).json({ error: 'Usuario o contraseña incorrectos.' });
+    }
+
+    const sessionToken = 'sess_' + crypto.randomBytes(24).toString('hex');
+    await pool.query(
+      'INSERT INTO sesiones_cuenta (token, usuario_id, creado_en) VALUES ($1, $2, $3)',
+      [sessionToken, usuario.id, new Date().toISOString()]
+    );
+
+    res.json({
+      sessionToken,
+      cuenta: {
+        username: usuario.username,
+        userId: usuario.user_id,
+        avatar: usuario.avatar,
+        banner: usuario.banner,
+        bio: usuario.bio,
+        creadoEn: usuario.creado_en
+      }
+    });
+  } catch (err) {
+    console.error('Error en login:', err);
+    res.status(500).json({ error: 'Error al iniciar sesión.' });
+  }
+});
+
+// Cerrar sesión de cuenta
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const sessionToken = String(req.headers['x-session-token'] || '').trim();
+    if (sessionToken) {
+      await pool.query('DELETE FROM sesiones_cuenta WHERE token = $1', [sessionToken]);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: 'Error al cerrar sesión.' });
+  }
+});
+
+// Actualizar foto de perfil, banner y biografía
+app.post(
+  '/api/perfil/editar',
+  limitadorPublicar,
+  upload.fields([{ name: 'avatar', maxCount: 1 }, { name: 'banner', maxCount: 1 }]),
+  async (req, res) => {
+    try {
+      const actor = await resolverActor(req);
+      if (!actor || !actor.esCuenta) {
+        return res.status(401).json({ error: 'Debes iniciar sesión con una cuenta para editar tu perfil.' });
+      }
+
+      const bio = String(req.body.bio !== undefined ? req.body.bio : actor.bio).trim().slice(0, 300);
+      let nuevoAvatar = actor.avatar;
+      let nuevoBanner = actor.banner;
+
+      if (req.body.quitarAvatar === '1') nuevoAvatar = null;
+      if (req.body.quitarBanner === '1') nuevoBanner = null;
+
+      if (req.files && req.files.avatar && req.files.avatar[0]) {
+        const checkAv = archivoADataUrlSegura(req.files.avatar[0]);
+        if (checkAv.error) return res.status(400).json({ error: 'Avatar inválido: ' + checkAv.error });
+        nuevoAvatar = checkAv.dataUrl;
+      }
+
+      if (req.files && req.files.banner && req.files.banner[0]) {
+        const checkBn = archivoADataUrlSegura(req.files.banner[0]);
+        if (checkBn.error) return res.status(400).json({ error: 'Banner inválido: ' + checkBn.error });
+        nuevoBanner = checkBn.dataUrl;
+      }
+
+      await pool.query(
+        'UPDATE usuarios_registrados SET avatar = $1, banner = $2, bio = $3 WHERE id = $4',
+        [nuevoAvatar, nuevoBanner, bio, actor.cuentaId]
+      );
+
+      res.json({
+        ok: true,
+        cuenta: {
+          username: actor.username,
+          userId: actor.userId,
+          avatar: nuevoAvatar,
+          banner: nuevoBanner,
+          bio,
+          creadoEn: actor.creadoEn
+        }
+      });
+    } catch (err) {
+      console.error('Error al editar perfil:', err);
+      res.status(500).json({ error: 'No se pudo actualizar el perfil.' });
+    }
+  }
+);
+
+// Consultar perfil público de un usuario registrado y toda su actividad
+app.get('/api/perfiles/:username', async (req, res) => {
+  try {
+    const actor = await resolverActor(req);
+    const miId = actor ? actor.userId : null;
+    const uname = String(req.params.username || '').trim().toLowerCase();
+
+    const uRes = await pool.query(
+      'SELECT username, user_id, avatar, banner, bio, creado_en FROM usuarios_registrados WHERE username_lower = $1',
+      [uname]
+    );
+    const perfil = uRes.rows[0];
+    if (!perfil) {
+      return res.status(404).json({ error: 'El perfil solicitado no existe.' });
+    }
+
+    const [privRes, tabsRes, postsRes, respCountRes] = await Promise.all([
+      pool.query('SELECT ocultar_mp FROM usuarios_privacidad WHERE user_id = $1', [perfil.user_id]),
+      pool.query(
+        'SELECT no, titulo, descripcion, fecha FROM tableros WHERE LOWER(autor_username) = $1 ORDER BY no DESC',
+        [uname]
+      ),
+      pool.query(
+        `SELECT p.no, p.tablero, p.titulo, p.contenido, p.thumb, p.fecha, p.bump,
+                (SELECT COUNT(*)::int FROM respuestas r WHERE r.post_no = p.no) AS total_respuestas
+         FROM posts p
+         WHERE LOWER(p.autor_username) = $1
+         ORDER BY p.no DESC`,
+        [uname]
+      ),
+      pool.query(
+        'SELECT COUNT(*)::int AS total FROM respuestas WHERE LOWER(autor_username) = $1',
+        [uname]
+      )
+    ]);
+
+    const ocultarMp = privRes.rows[0] ? Boolean(privRes.rows[0].ocultar_mp) : false;
+    const esMio = Boolean(miId && perfil.user_id === miId);
+
+    res.json({
+      perfil: {
+        username: perfil.username,
+        avatar: perfil.avatar,
+        banner: perfil.banner,
+        bio: perfil.bio,
+        creadoEn: perfil.creado_en,
+        es_mio: esMio,
+        permite_mp: Boolean(!ocultarMp && !esMio),
+        stats: {
+          tableros: tabsRes.rows.length,
+          posts: postsRes.rows.length,
+          respuestas: respCountRes.rows[0] ? respCountRes.rows[0].total : 0
+        }
+      },
+      tableros: tabsRes.rows,
+      posts: postsRes.rows
+    });
+  } catch (err) {
+    console.error('Error al cargar perfil público:', err);
+    res.status(500).json({ error: 'No se pudo cargar el perfil.' });
+  }
+});
+
 app.post('/api/usuario/privacidad', async (req, res) => {
   try {
-    const miId = tokenAIdPublico(req.headers['x-user-token']);
-    if (!miId) return res.status(401).json({ error: 'Token de sesión inválido.' });
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token de sesión inválido.' });
 
     const ocultar = Boolean(req.body.ocultar);
     await pool.query(
       `INSERT INTO usuarios_privacidad (user_id, ocultar_mp)
        VALUES ($1, $2)
        ON CONFLICT (user_id) DO UPDATE SET ocultar_mp = $2`,
-      [miId, ocultar]
+      [actor.userId, ocultar]
     );
     res.json({ ok: true, ocultar_mp: ocultar });
   } catch (err) {
@@ -279,16 +581,18 @@ app.post('/api/usuario/privacidad', async (req, res) => {
   }
 });
 
-// 7. Obtener datos públicos del foro (sin exponer tokens ni IDs públicos de autores)
+// 7. Obtener datos públicos del foro (incluye username y avatar de autores registrados)
 app.get('/api/datos', async (req, res) => {
   try {
-    const miId = tokenAIdPublico(req.headers['x-user-token']);
+    const actor = await resolverActor(req);
+    const miId = actor ? actor.userId : null;
 
-    const [privRes, tabRes, postRes, respRes] = await Promise.all([
+    const [privRes, usersRes, tabRes, postRes, respRes] = await Promise.all([
       pool.query('SELECT user_id, ocultar_mp FROM usuarios_privacidad'),
-      pool.query('SELECT no, titulo, descripcion, nombre, autor_id, thumb, fecha FROM tableros ORDER BY no DESC'),
-      pool.query('SELECT no, tablero, titulo, contenido, nombre, autor_id, thumb, fecha, bump FROM posts ORDER BY bump DESC'),
-      pool.query('SELECT no, post_no, nombre, autor_id, contenido, imagen, fecha, padre FROM respuestas ORDER BY no ASC')
+      pool.query('SELECT username_lower, avatar FROM usuarios_registrados'),
+      pool.query('SELECT no, titulo, descripcion, nombre, autor_id, autor_username, thumb, fecha FROM tableros ORDER BY no DESC'),
+      pool.query('SELECT no, tablero, titulo, contenido, nombre, autor_id, autor_username, thumb, fecha, bump FROM posts ORDER BY bump DESC'),
+      pool.query('SELECT no, post_no, nombre, autor_id, autor_username, contenido, imagen, fecha, padre FROM respuestas ORDER BY no ASC')
     ]);
 
     const ocultarMap = {};
@@ -296,14 +600,22 @@ app.get('/api/datos', async (req, res) => {
       if (u.ocultar_mp) ocultarMap[u.user_id] = true;
     });
 
+    const avatarMap = {};
+    usersRes.rows.forEach((u) => {
+      if (u.avatar) avatarMap[u.username_lower] = u.avatar;
+    });
+
     const mapaRespuestas = {};
     respRes.rows.forEach((r) => {
       if (!mapaRespuestas[r.post_no]) mapaRespuestas[r.post_no] = [];
       const esMio = Boolean(miId && r.autor_id === miId);
       const permiteMp = Boolean(!ocultarMap[r.autor_id] && (!miId || r.autor_id !== miId));
+      const uname = r.autor_username || null;
       mapaRespuestas[r.post_no].push({
         no: r.no,
-        nombre: r.nombre,
+        nombre: uname || r.nombre,
+        autor_username: uname,
+        autor_avatar: uname ? (avatarMap[uname.toLowerCase()] || null) : null,
         es_mio: esMio,
         permite_mp: permiteMp,
         contenido: r.contenido,
@@ -313,30 +625,40 @@ app.get('/api/datos', async (req, res) => {
       });
     });
 
-    const tablerosSeguros = tabRes.rows.map((t) => ({
-      no: t.no,
-      titulo: t.titulo,
-      descripcion: t.descripcion,
-      nombre: t.nombre,
-      es_mio: Boolean(miId && t.autor_id === miId),
-      permite_mp: Boolean(!ocultarMap[t.autor_id] && (!miId || t.autor_id !== miId)),
-      thumb: t.thumb,
-      fecha: t.fecha
-    }));
+    const tablerosSeguros = tabRes.rows.map((t) => {
+      const uname = t.autor_username || null;
+      return {
+        no: t.no,
+        titulo: t.titulo,
+        descripcion: t.descripcion,
+        nombre: uname || t.nombre,
+        autor_username: uname,
+        autor_avatar: uname ? (avatarMap[uname.toLowerCase()] || null) : null,
+        es_mio: Boolean(miId && t.autor_id === miId),
+        permite_mp: Boolean(!ocultarMap[t.autor_id] && (!miId || t.autor_id !== miId)),
+        thumb: t.thumb,
+        fecha: t.fecha
+      };
+    });
 
-    const postsCompletos = postRes.rows.map((p) => ({
-      no: p.no,
-      tablero: p.tablero,
-      titulo: p.titulo,
-      contenido: p.contenido,
-      nombre: p.nombre,
-      es_mio: Boolean(miId && p.autor_id === miId),
-      permite_mp: Boolean(!ocultarMap[p.autor_id] && (!miId || p.autor_id !== miId)),
-      thumb: p.thumb,
-      fecha: p.fecha,
-      bump: p.bump,
-      respuestas: mapaRespuestas[p.no] || []
-    }));
+    const postsCompletos = postRes.rows.map((p) => {
+      const uname = p.autor_username || null;
+      return {
+        no: p.no,
+        tablero: p.tablero,
+        titulo: p.titulo,
+        contenido: p.contenido,
+        nombre: uname || p.nombre,
+        autor_username: uname,
+        autor_avatar: uname ? (avatarMap[uname.toLowerCase()] || null) : null,
+        es_mio: Boolean(miId && p.autor_id === miId),
+        permite_mp: Boolean(!ocultarMap[p.autor_id] && (!miId || p.autor_id !== miId)),
+        thumb: p.thumb,
+        fecha: p.fecha,
+        bump: p.bump,
+        respuestas: mapaRespuestas[p.no] || []
+      };
+    });
 
     res.json({ tableros: tablerosSeguros, posts: postsCompletos });
   } catch (err) {
@@ -348,13 +670,14 @@ app.get('/api/datos', async (req, res) => {
 // Crear tablero
 app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (req, res) => {
   try {
-    const token = req.headers['x-user-token'];
-    const autorId = tokenAIdPublico(token);
-    if (!autorId) return res.status(401).json({ error: 'Token de usuario inválido.' });
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token de usuario inválido.' });
 
     const titulo = (req.body.titulo || '').trim().slice(0, 100);
     const descripcion = (req.body.contenido || '').trim().slice(0, 2000);
-    const nombre = (req.body.nombre || '').trim().slice(0, 30) || 'anónimo';
+    const nombre = actor.esCuenta
+      ? actor.username
+      : ((req.body.nombre || '').trim().slice(0, 30) || 'anónimo');
 
     if (!titulo || !descripcion) {
       return res.status(400).json({ error: 'El título y la descripción son obligatorios.' });
@@ -375,12 +698,21 @@ app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (
     const fecha = new Date().toISOString();
 
     await pool.query(
-      'INSERT INTO tableros (no, titulo, descripcion, nombre, autor_id, autor_token, thumb, fecha) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-      [no, titulo, descripcion, nombre, autorId, token, imgCheck.dataUrl, fecha]
+      'INSERT INTO tableros (no, titulo, descripcion, nombre, autor_id, autor_token, autor_username, thumb, fecha) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+      [no, titulo, descripcion, nombre, actor.userId, actor.authToken, actor.username, imgCheck.dataUrl, fecha]
     );
 
     res.status(201).json({
-      no, titulo, descripcion, nombre, es_mio: true, permite_mp: false, thumb: imgCheck.dataUrl, fecha
+      no,
+      titulo,
+      descripcion,
+      nombre,
+      autor_username: actor.username,
+      autor_avatar: actor.avatar,
+      es_mio: true,
+      permite_mp: false,
+      thumb: imgCheck.dataUrl,
+      fecha
     });
   } catch (err) {
     console.error('Error al crear tablero:', err);
@@ -394,12 +726,13 @@ app.delete('/api/tableros/:no', async (req, res) => {
     const no = parseInt(req.params.no, 10);
     if (!no) return res.status(400).json({ error: 'Número de tablero inválido.' });
 
-    const token = req.headers['x-user-token'];
-    const tabRes = await pool.query('SELECT autor_token FROM tableros WHERE no = $1', [no]);
+    const actor = await resolverActor(req);
+    const tabRes = await pool.query('SELECT autor_token, autor_id FROM tableros WHERE no = $1', [no]);
     const tablero = tabRes.rows[0];
     if (!tablero) return res.status(404).json({ error: 'El tablero no existe.' });
 
-    if (tablero.autor_token !== token && !esAdminValido(req)) {
+    const esAutor = actor && (tablero.autor_token === actor.authToken || tablero.autor_id === actor.userId);
+    if (!esAutor && !esAdminValido(req)) {
       return res.status(403).json({ error: 'No tienes permiso para borrar este tablero.' });
     }
 
@@ -414,13 +747,14 @@ app.delete('/api/tableros/:no', async (req, res) => {
 // Crear publicación
 app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req, res) => {
   try {
-    const token = req.headers['x-user-token'];
-    const autorId = tokenAIdPublico(token);
-    if (!autorId) return res.status(401).json({ error: 'Token de usuario inválido.' });
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token de usuario inválido.' });
 
     const titulo = (req.body.titulo || '').trim().slice(0, 100);
     const contenido = (req.body.contenido || '').trim().slice(0, 5000);
-    const nombre = (req.body.nombre || '').trim().slice(0, 30) || 'anónimo';
+    const nombre = actor.esCuenta
+      ? actor.username
+      : ((req.body.nombre || '').trim().slice(0, 30) || 'anónimo');
     const tablero = req.body.tablero ? parseInt(req.body.tablero, 10) : null;
 
     if (!titulo || !contenido) {
@@ -439,12 +773,24 @@ app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req
     const fecha = new Date().toISOString();
 
     await pool.query(
-      'INSERT INTO posts (no, tablero, titulo, contenido, nombre, autor_id, autor_token, thumb, fecha, bump) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
-      [no, tablero, titulo, contenido, nombre, autorId, token, imgCheck.dataUrl, fecha, fecha]
+      'INSERT INTO posts (no, tablero, titulo, contenido, nombre, autor_id, autor_token, autor_username, thumb, fecha, bump) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
+      [no, tablero, titulo, contenido, nombre, actor.userId, actor.authToken, actor.username, imgCheck.dataUrl, fecha, fecha]
     );
 
     res.status(201).json({
-      no, tablero, titulo, contenido, nombre, es_mio: true, permite_mp: false, thumb: imgCheck.dataUrl, fecha, bump: fecha, respuestas: []
+      no,
+      tablero,
+      titulo,
+      contenido,
+      nombre,
+      autor_username: actor.username,
+      autor_avatar: actor.avatar,
+      es_mio: true,
+      permite_mp: false,
+      thumb: imgCheck.dataUrl,
+      fecha,
+      bump: fecha,
+      respuestas: []
     });
   } catch (err) {
     console.error('Error al crear post:', err);
@@ -458,12 +804,13 @@ app.delete('/api/posts/:no', async (req, res) => {
     const no = parseInt(req.params.no, 10);
     if (!no) return res.status(400).json({ error: 'Número de publicación inválido.' });
 
-    const token = req.headers['x-user-token'];
-    const postRes = await pool.query('SELECT autor_token FROM posts WHERE no = $1', [no]);
+    const actor = await resolverActor(req);
+    const postRes = await pool.query('SELECT autor_token, autor_id FROM posts WHERE no = $1', [no]);
     const post = postRes.rows[0];
     if (!post) return res.status(404).json({ error: 'La publicación no existe.' });
 
-    if (post.autor_token !== token && !esAdminValido(req)) {
+    const esAutor = actor && (post.autor_token === actor.authToken || post.autor_id === actor.userId);
+    if (!esAutor && !esAdminValido(req)) {
       return res.status(403).json({ error: 'No tienes permiso para borrar esta publicación.' });
     }
 
@@ -478,15 +825,16 @@ app.delete('/api/posts/:no', async (req, res) => {
 // Responder a un hilo
 app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen'), async (req, res) => {
   try {
-    const token = req.headers['x-user-token'];
-    const autorId = tokenAIdPublico(token);
-    if (!autorId) return res.status(401).json({ error: 'Token de usuario inválido.' });
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token de usuario inválido.' });
 
     const postNo = parseInt(req.params.no, 10);
     if (!postNo) return res.status(400).json({ error: 'Hilo no válido.' });
 
     const contenido = (req.body.comentario || '').trim().slice(0, 3000);
-    const nombre = (req.body.nombre || '').trim().slice(0, 30) || 'anónimo';
+    const nombre = actor.esCuenta
+      ? actor.username
+      : ((req.body.nombre || '').trim().slice(0, 30) || 'anónimo');
     let padre = req.body.padre ? parseInt(req.body.padre, 10) : null;
 
     if (!contenido) {
@@ -511,14 +859,23 @@ app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen')
     const fecha = new Date().toISOString();
 
     await pool.query(
-      'INSERT INTO respuestas (no, post_no, nombre, autor_id, autor_token, contenido, imagen, fecha, padre) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-      [no, postNo, nombre, autorId, token, contenido, imgCheck.dataUrl, fecha, padre]
+      'INSERT INTO respuestas (no, post_no, nombre, autor_id, autor_token, autor_username, contenido, imagen, fecha, padre) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
+      [no, postNo, nombre, actor.userId, actor.authToken, actor.username, contenido, imgCheck.dataUrl, fecha, padre]
     );
 
     await pool.query('UPDATE posts SET bump = $1 WHERE no = $2', [fecha, postNo]);
 
     res.status(201).json({
-      no, nombre, es_mio: true, permite_mp: false, contenido, imagen: imgCheck.dataUrl, fecha, padre
+      no,
+      nombre,
+      autor_username: actor.username,
+      autor_avatar: actor.avatar,
+      es_mio: true,
+      permite_mp: false,
+      contenido,
+      imagen: imgCheck.dataUrl,
+      fecha,
+      padre
     });
   } catch (err) {
     console.error('Error al crear respuesta:', err);
@@ -532,12 +889,13 @@ app.delete('/api/respuestas/:no', async (req, res) => {
     const no = parseInt(req.params.no, 10);
     if (!no) return res.status(400).json({ error: 'Número de comentario inválido.' });
 
-    const token = req.headers['x-user-token'];
-    const respRes = await pool.query('SELECT autor_token FROM respuestas WHERE no = $1', [no]);
+    const actor = await resolverActor(req);
+    const respRes = await pool.query('SELECT autor_token, autor_id FROM respuestas WHERE no = $1', [no]);
     const resp = respRes.rows[0];
     if (!resp) return res.status(404).json({ error: 'El comentario no existe.' });
 
-    if (resp.autor_token !== token && !esAdminValido(req)) {
+    const esAutor = actor && (resp.autor_token === actor.authToken || resp.autor_id === actor.userId);
+    if (!esAutor && !esAdminValido(req)) {
       return res.status(403).json({ error: 'No tienes permiso para borrar este comentario.' });
     }
 
@@ -555,8 +913,9 @@ app.delete('/api/respuestas/:no', async (req, res) => {
 
 app.get('/api/mp/bandeja', async (req, res) => {
   try {
-    const miId = tokenAIdPublico(req.headers['x-user-token']);
-    if (!miId) return res.status(401).json({ error: 'Token inválido.' });
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token inválido.' });
+    const miId = actor.userId;
 
     const [privRes, pendRes, acepRes] = await Promise.all([
       pool.query('SELECT ocultar_mp FROM usuarios_privacidad WHERE user_id = $1', [miId]),
@@ -594,7 +953,22 @@ app.get('/api/mp/bandeja', async (req, res) => {
       };
     });
 
-    res.json({ miId, ocultarMp, pendientes: pendRes.rows, contactos });
+    res.json({
+      miId,
+      ocultarMp,
+      cuenta: actor.esCuenta
+        ? {
+            username: actor.username,
+            userId: actor.userId,
+            avatar: actor.avatar,
+            banner: actor.banner,
+            bio: actor.bio,
+            creadoEn: actor.creadoEn
+          }
+        : null,
+      pendientes: pendRes.rows,
+      contactos
+    });
   } catch (err) {
     console.error('Error al cargar bandeja MP:', err);
     res.status(500).json({ error: 'Error al cargar mensajes privados.' });
@@ -603,24 +977,38 @@ app.get('/api/mp/bandeja', async (req, res) => {
 
 app.post('/api/mp/solicitar', limitadorPublicar, async (req, res) => {
   try {
-    const miId = tokenAIdPublico(req.headers['x-user-token']);
-    if (!miId) return res.status(401).json({ error: 'Token inválido.' });
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token inválido.' });
+    const miId = actor.userId;
 
     const tipo = req.body.tipo;
     const no = parseInt(req.body.no, 10);
-    const miNombre = (req.body.miNombre || '').trim().slice(0, 30) || 'anónimo';
+    const usernameDestino = String(req.body.username || '').trim().toLowerCase();
+    const miNombre = actor.esCuenta
+      ? `@${actor.username}`
+      : ((req.body.miNombre || '').trim().slice(0, 30) || 'anónimo');
 
-    if (!no || !['post', 'respuesta', 'tablero'].includes(tipo)) {
-      return res.status(400).json({ error: 'Publicación de destino no válida.' });
+    let paraId = null;
+
+    if (tipo === 'perfil' && usernameDestino) {
+      const uRes = await pool.query(
+        'SELECT user_id FROM usuarios_registrados WHERE username_lower = $1',
+        [usernameDestino]
+      );
+      if (uRes.rows.length === 0) return res.status(404).json({ error: 'El usuario no existe.' });
+      paraId = uRes.rows[0].user_id;
+    } else {
+      if (!no || !['post', 'respuesta', 'tablero'].includes(tipo)) {
+        return res.status(400).json({ error: 'Publicación de destino no válida.' });
+      }
+      const tabla = tipo === 'post' ? 'posts' : tipo === 'respuesta' ? 'respuestas' : 'tableros';
+      const itemRes = await pool.query(`SELECT autor_id FROM ${tabla} WHERE no = $1`, [no]);
+      if (itemRes.rows.length === 0) {
+        return res.status(404).json({ error: 'La publicación ya no existe.' });
+      }
+      paraId = itemRes.rows[0].autor_id;
     }
 
-    const tabla = tipo === 'post' ? 'posts' : tipo === 'respuesta' ? 'respuestas' : 'tableros';
-    const itemRes = await pool.query(`SELECT autor_id FROM ${tabla} WHERE no = $1`, [no]);
-    if (itemRes.rows.length === 0) {
-      return res.status(404).json({ error: 'La publicación ya no existe.' });
-    }
-
-    const paraId = itemRes.rows[0].autor_id;
     if (!paraId || paraId === miId) {
       return res.status(400).json({ error: 'No puedes enviarte una solicitud a ti mismo.' });
     }
@@ -663,8 +1051,9 @@ app.post('/api/mp/solicitar', limitadorPublicar, async (req, res) => {
 
 app.post('/api/mp/solicitudes/:id/responder', async (req, res) => {
   try {
-    const miId = tokenAIdPublico(req.headers['x-user-token']);
-    if (!miId) return res.status(401).json({ error: 'Token inválido.' });
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token inválido.' });
+    const miId = actor.userId;
 
     const id = parseInt(req.params.id, 10);
     if (!id) return res.status(400).json({ error: 'Solicitud inválida.' });
@@ -688,8 +1077,9 @@ app.post('/api/mp/solicitudes/:id/responder', async (req, res) => {
 
 app.delete('/api/mp/contacto/:otroId', async (req, res) => {
   try {
-    const miId = tokenAIdPublico(req.headers['x-user-token']);
-    if (!miId) return res.status(401).json({ error: 'Token inválido.' });
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token inválido.' });
+    const miId = actor.userId;
 
     const otroId = (req.params.otroId || '').trim().toLowerCase().replace('#', '');
     if (!/^[a-f0-9]{5}$/.test(otroId)) {
@@ -715,8 +1105,9 @@ app.delete('/api/mp/contacto/:otroId', async (req, res) => {
 
 app.get('/api/mp/chat/:otroId', async (req, res) => {
   try {
-    const miId = tokenAIdPublico(req.headers['x-user-token']);
-    if (!miId) return res.status(401).json({ error: 'Token inválido.' });
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token inválido.' });
+    const miId = actor.userId;
 
     const otroId = (req.params.otroId || '').trim().toLowerCase().replace('#', '');
     if (!/^[a-f0-9]{5}$/.test(otroId)) {
@@ -769,8 +1160,9 @@ app.get('/api/mp/chat/:otroId', async (req, res) => {
 
 app.post('/api/mp/chat/:otroId', limitadorMP, upload.single('imagen'), async (req, res) => {
   try {
-    const miId = tokenAIdPublico(req.headers['x-user-token']);
-    if (!miId) return res.status(401).json({ error: 'Token inválido.' });
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token inválido.' });
+    const miId = actor.userId;
 
     const otroId = (req.params.otroId || '').trim().toLowerCase().replace('#', '');
     if (!/^[a-f0-9]{5}$/.test(otroId)) {
