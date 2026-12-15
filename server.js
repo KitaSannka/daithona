@@ -1,40 +1,27 @@
 /* =====================================================
    DAITHONA - server.js
-   Backend completo con Tokens de Usuario, Modo Admin,
-   Borrado de posts/respuestas y Mensajes Privados (MP)
+   Backend permanente con PostgreSQL (Neon), Tokens,
+   Modo Admin, Borrado y Mensajes Privados (MP)
    ===================================================== */
 
 const express = require('express');
-const sqlite3 = require('sqlite3').verbose();
+const { Pool } = require('pg');
 const multer = require('multer');
-const path = require('path');
-const fs = require('fs');
 const crypto = require('crypto');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-
-// CLAVE DE ADMINISTRADOR (puedes cambiarla en Render -> Environment -> ADMIN_KEY, o aquí mismo)
 const ADMIN_KEY = process.env.ADMIN_KEY || 'daithona2026';
 
-// 1. Carpeta de imágenes subidas
-const UPLOADS_DIR = path.join(__dirname, 'uploads');
-if (!fs.existsSync(UPLOADS_DIR)) {
-  fs.mkdirSync(UPLOADS_DIR, { recursive: true });
-}
-
-// 2. Configuración de Multer (máx. 2 MB)
-const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
-  filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
-    const nombreUnico = Date.now() + '-' + crypto.randomBytes(6).toString('hex') + ext;
-    cb(null, nombreUnico);
-  }
+// 1. Conexión a PostgreSQL (Neon)
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false
 });
 
+// 2. Configuración de Multer en memoria (máx. 2 MB) para guardar imágenes en BD permanente
 const upload = multer({
-  storage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const permitidos = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
@@ -43,28 +30,25 @@ const upload = multer({
   }
 });
 
-// 3. Base de datos SQLite
-const dbPath = path.join(__dirname, 'daithona.db');
-const db = new sqlite3.Database(dbPath, (err) => {
-  if (err) console.error('Error al abrir SQLite:', err.message);
-  else console.log('Base de datos SQLite conectada en:', dbPath);
-});
+function archivoADataUrl(file) {
+  if (!file) return null;
+  return `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
+}
 
-db.serialize(() => {
-  db.run('PRAGMA foreign_keys = ON');
-
-  db.run(`
+// 3. Crear tablas automáticamente en Neon si no existen
+async function inicializarBD() {
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS secuencia (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       ultimo_no INTEGER NOT NULL
     )
   `);
-  db.run(`INSERT OR IGNORE INTO secuencia (id, ultimo_no) VALUES (1, 0)`);
+  await pool.query(`INSERT INTO secuencia (id, ultimo_no) VALUES (1, 0) ON CONFLICT (id) DO NOTHING`);
 
-  db.run(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS tableros (
       no INTEGER PRIMARY KEY,
-      titulo TEXT NOT NULL UNIQUE COLLATE NOCASE,
+      titulo TEXT NOT NULL UNIQUE,
       descripcion TEXT NOT NULL,
       nombre TEXT NOT NULL,
       autor_id TEXT NOT NULL,
@@ -74,7 +58,7 @@ db.serialize(() => {
     )
   `);
 
-  db.run(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS posts (
       no INTEGER PRIMARY KEY,
       tablero INTEGER REFERENCES tableros(no) ON DELETE CASCADE,
@@ -89,7 +73,7 @@ db.serialize(() => {
     )
   `);
 
-  db.run(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS respuestas (
       no INTEGER PRIMARY KEY,
       post_no INTEGER NOT NULL REFERENCES posts(no) ON DELETE CASCADE,
@@ -103,10 +87,9 @@ db.serialize(() => {
     )
   `);
 
-  // Solicitudes de amistad / chat privado entre IDs públicos
-  db.run(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS solicitudes (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       de_id TEXT NOT NULL,
       de_nombre TEXT NOT NULL,
       para_id TEXT NOT NULL,
@@ -116,52 +99,23 @@ db.serialize(() => {
     )
   `);
 
-  // Mensajes privados entre usuarios aceptados
-  db.run(`
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS mensajes_privados (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      id SERIAL PRIMARY KEY,
       de_id TEXT NOT NULL,
       para_id TEXT NOT NULL,
       contenido TEXT NOT NULL,
       fecha TEXT NOT NULL
     )
   `);
-});
-
-function dbRun(sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.run(sql, params, function (err) {
-      if (err) reject(err);
-      else resolve(this);
-    });
-  });
-}
-
-function dbGet(sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.get(sql, params, (err, row) => {
-      if (err) reject(err);
-      else resolve(row);
-    });
-  });
-}
-
-function dbAll(sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.all(sql, params, (err, rows) => {
-      if (err) reject(err);
-      else resolve(rows);
-    });
-  });
+  console.log('Tablas de PostgreSQL (Neon) listas.');
 }
 
 async function obtenerSiguienteNo() {
-  await dbRun('UPDATE secuencia SET ultimo_no = ultimo_no + 1 WHERE id = 1');
-  const fila = await dbGet('SELECT ultimo_no FROM secuencia WHERE id = 1');
-  return fila.ultimo_no;
+  const res = await pool.query('UPDATE secuencia SET ultimo_no = ultimo_no + 1 WHERE id = 1 RETURNING ultimo_no');
+  return res.rows[0].ultimo_no;
 }
 
-// Convierte el token secreto del navegador en un ID público corto de 5 caracteres (ej: "a4f91")
 function tokenAIdPublico(token) {
   if (!token || typeof token !== 'string' || token.length < 8) return null;
   return crypto.createHash('sha256').update('daithona_salt_' + token).digest('hex').slice(0, 5);
@@ -172,40 +126,30 @@ function esAdminValido(req) {
   return clave === ADMIN_KEY;
 }
 
-function borrarArchivoSiExiste(rutaWeb) {
-  if (!rutaWeb || !rutaWeb.startsWith('/uploads/')) return;
-  const archivo = path.join(UPLOADS_DIR, path.basename(rutaWeb));
-  fs.unlink(archivo, () => {});
-}
-
-// 4. Middlewares (sirviendo archivos desde la raíz del repositorio)
+// 4. Middlewares
 app.use(express.json());
-app.use('/uploads', express.static(UPLOADS_DIR));
 app.use(express.static(__dirname));
 
 // 5. Rutas de la API
-
-// Validar clave de administrador
 app.post('/api/admin/verificar', (req, res) => {
   if (esAdminValido(req)) return res.json({ ok: true });
   return res.status(401).json({ error: 'Clave de administrador incorrecta.' });
 });
 
-// Obtener todos los datos públicos (sin exponer los tokens secretos)
 app.get('/api/datos', async (_req, res) => {
   try {
-    const tableros = await dbAll(
+    const tabRes = await pool.query(
       'SELECT no, titulo, descripcion, nombre, autor_id, thumb, fecha FROM tableros ORDER BY no DESC'
     );
-    const posts = await dbAll(
+    const postRes = await pool.query(
       'SELECT no, tablero, titulo, contenido, nombre, autor_id, thumb, fecha, bump FROM posts ORDER BY bump DESC'
     );
-    const respuestas = await dbAll(
+    const respRes = await pool.query(
       'SELECT no, post_no, nombre, autor_id, contenido, imagen, fecha, padre FROM respuestas ORDER BY no ASC'
     );
 
     const mapaRespuestas = {};
-    respuestas.forEach((r) => {
+    respRes.rows.forEach((r) => {
       if (!mapaRespuestas[r.post_no]) mapaRespuestas[r.post_no] = [];
       mapaRespuestas[r.post_no].push({
         no: r.no,
@@ -218,12 +162,12 @@ app.get('/api/datos', async (_req, res) => {
       });
     });
 
-    const postsCompletos = posts.map((p) => ({
+    const postsCompletos = postRes.rows.map((p) => ({
       ...p,
       respuestas: mapaRespuestas[p.no] || []
     }));
 
-    res.json({ tableros, posts: postsCompletos });
+    res.json({ tableros: tabRes.rows, posts: postsCompletos });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al cargar los datos del foro.' });
@@ -245,20 +189,20 @@ app.post('/api/tableros', upload.single('thumbnail'), async (req, res) => {
       return res.status(400).json({ error: 'El título y la descripción son obligatorios.' });
     }
 
-    const existente = await dbGet(
-      'SELECT no FROM tableros WHERE LOWER(TRIM(titulo)) = LOWER(TRIM(?))',
+    const existente = await pool.query(
+      'SELECT no FROM tableros WHERE LOWER(TRIM(titulo)) = LOWER(TRIM($1))',
       [titulo]
     );
-    if (existente) {
+    if (existente.rows.length > 0) {
       return res.status(409).json({ error: 'Ya existe un tablero con ese nombre.' });
     }
 
     const no = await obtenerSiguienteNo();
     const fecha = new Date().toISOString();
-    const thumb = req.file ? `/uploads/${req.file.filename}` : null;
+    const thumb = archivoADataUrl(req.file);
 
-    await dbRun(
-      'INSERT INTO tableros (no, titulo, descripcion, nombre, autor_id, autor_token, thumb, fecha) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    await pool.query(
+      'INSERT INTO tableros (no, titulo, descripcion, nombre, autor_id, autor_token, thumb, fecha) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
       [no, titulo, descripcion, nombre, autorId, token, thumb, fecha]
     );
 
@@ -269,20 +213,20 @@ app.post('/api/tableros', upload.single('thumbnail'), async (req, res) => {
   }
 });
 
-// Borrar tablero (solo creador o admin)
+// Borrar tablero
 app.delete('/api/tableros/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
     const token = req.headers['x-user-token'];
-    const tablero = await dbGet('SELECT * FROM tableros WHERE no = ?', [no]);
+    const tabRes = await pool.query('SELECT * FROM tableros WHERE no = $1', [no]);
+    const tablero = tabRes.rows[0];
     if (!tablero) return res.status(404).json({ error: 'El tablero no existe.' });
 
     if (tablero.autor_token !== token && !esAdminValido(req)) {
       return res.status(403).json({ error: 'No tienes permiso para borrar este tablero.' });
     }
 
-    borrarArchivoSiExiste(tablero.thumb);
-    await dbRun('DELETE FROM tableros WHERE no = ?', [no]);
+    await pool.query('DELETE FROM tableros WHERE no = $1', [no]);
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -307,16 +251,16 @@ app.post('/api/posts', upload.single('thumbnail'), async (req, res) => {
     }
 
     if (tablero) {
-      const tabExiste = await dbGet('SELECT no FROM tableros WHERE no = ?', [tablero]);
-      if (!tabExiste) return res.status(404).json({ error: 'El tablero indicado no existe.' });
+      const tabExiste = await pool.query('SELECT no FROM tableros WHERE no = $1', [tablero]);
+      if (tabExiste.rows.length === 0) return res.status(404).json({ error: 'El tablero indicado no existe.' });
     }
 
     const no = await obtenerSiguienteNo();
     const fecha = new Date().toISOString();
-    const thumb = req.file ? `/uploads/${req.file.filename}` : null;
+    const thumb = archivoADataUrl(req.file);
 
-    await dbRun(
-      'INSERT INTO posts (no, tablero, titulo, contenido, nombre, autor_id, autor_token, thumb, fecha, bump) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    await pool.query(
+      'INSERT INTO posts (no, tablero, titulo, contenido, nombre, autor_id, autor_token, thumb, fecha, bump) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
       [no, tablero, titulo, contenido, nombre, autorId, token, thumb, fecha, fecha]
     );
 
@@ -329,23 +273,20 @@ app.post('/api/posts', upload.single('thumbnail'), async (req, res) => {
   }
 });
 
-// Borrar post (solo autor o admin)
+// Borrar post
 app.delete('/api/posts/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
     const token = req.headers['x-user-token'];
-    const post = await dbGet('SELECT * FROM posts WHERE no = ?', [no]);
+    const postRes = await pool.query('SELECT * FROM posts WHERE no = $1', [no]);
+    const post = postRes.rows[0];
     if (!post) return res.status(404).json({ error: 'El post no existe.' });
 
     if (post.autor_token !== token && !esAdminValido(req)) {
       return res.status(403).json({ error: 'No tienes permiso para borrar este post.' });
     }
 
-    const resps = await dbAll('SELECT imagen FROM respuestas WHERE post_no = ?', [no]);
-    resps.forEach((r) => borrarArchivoSiExiste(r.imagen));
-    borrarArchivoSiExiste(post.thumb);
-
-    await dbRun('DELETE FROM posts WHERE no = ?', [no]);
+    await pool.query('DELETE FROM posts WHERE no = $1', [no]);
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -369,27 +310,27 @@ app.post('/api/posts/:no/respuestas', upload.single('imagen'), async (req, res) 
       return res.status(400).json({ error: 'El comentario no puede estar vacío.' });
     }
 
-    const post = await dbGet('SELECT no FROM posts WHERE no = ?', [postNo]);
-    if (!post) return res.status(404).json({ error: 'El hilo no existe.' });
+    const post = await pool.query('SELECT no FROM posts WHERE no = $1', [postNo]);
+    if (post.rows.length === 0) return res.status(404).json({ error: 'El hilo no existe.' });
 
     if (padre) {
-      const respPadre = await dbGet(
-        'SELECT no, padre FROM respuestas WHERE no = ? AND post_no = ?',
+      const respPadre = await pool.query(
+        'SELECT no, padre FROM respuestas WHERE no = $1 AND post_no = $2',
         [padre, postNo]
       );
-      if (!respPadre || respPadre.padre !== null) padre = null;
+      if (respPadre.rows.length === 0 || respPadre.rows[0].padre !== null) padre = null;
     }
 
     const no = await obtenerSiguienteNo();
     const fecha = new Date().toISOString();
-    const imagen = req.file ? `/uploads/${req.file.filename}` : null;
+    const imagen = archivoADataUrl(req.file);
 
-    await dbRun(
-      'INSERT INTO respuestas (no, post_no, nombre, autor_id, autor_token, contenido, imagen, fecha, padre) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    await pool.query(
+      'INSERT INTO respuestas (no, post_no, nombre, autor_id, autor_token, contenido, imagen, fecha, padre) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
       [no, postNo, nombre, autorId, token, contenido, imagen, fecha, padre]
     );
 
-    await dbRun('UPDATE posts SET bump = ? WHERE no = ?', [fecha, postNo]);
+    await pool.query('UPDATE posts SET bump = $1 WHERE no = $2', [fecha, postNo]);
 
     res.status(201).json({ no, nombre, autor_id: autorId, contenido, imagen, fecha, padre });
   } catch (err) {
@@ -398,20 +339,20 @@ app.post('/api/posts/:no/respuestas', upload.single('imagen'), async (req, res) 
   }
 });
 
-// Borrar respuesta (solo autor o admin)
+// Borrar respuesta
 app.delete('/api/respuestas/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
     const token = req.headers['x-user-token'];
-    const resp = await dbGet('SELECT * FROM respuestas WHERE no = ?', [no]);
+    const respRes = await pool.query('SELECT * FROM respuestas WHERE no = $1', [no]);
+    const resp = respRes.rows[0];
     if (!resp) return res.status(404).json({ error: 'El comentario no existe.' });
 
     if (resp.autor_token !== token && !esAdminValido(req)) {
       return res.status(403).json({ error: 'No tienes permiso para borrar este comentario.' });
     }
 
-    borrarArchivoSiExiste(resp.imagen);
-    await dbRun('DELETE FROM respuestas WHERE no = ?', [no]);
+    await pool.query('DELETE FROM respuestas WHERE no = $1', [no]);
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -423,37 +364,35 @@ app.delete('/api/respuestas/:no', async (req, res) => {
 // 6. Sistema de Solicitudes y Mensajes Privados (MP)
 // =====================================================
 
-// Obtener bandeja de solicitudes y contactos del usuario
 app.get('/api/mp/bandeja', async (req, res) => {
   try {
     const miId = tokenAIdPublico(req.headers['x-user-token']);
     if (!miId) return res.status(401).json({ error: 'Token inválido.' });
 
-    const pendientes = await dbAll(
+    const pendRes = await pool.query(
       `SELECT id, de_id, de_nombre, fecha FROM solicitudes
-       WHERE para_id = ? AND estado = 'pendiente' ORDER BY id DESC`,
+       WHERE para_id = $1 AND estado = 'pendiente' ORDER BY id DESC`,
       [miId]
     );
 
-    const aceptadas = await dbAll(
+    const acepRes = await pool.query(
       `SELECT id, de_id, de_nombre, para_id FROM solicitudes
-       WHERE (de_id = ? OR para_id = ?) AND estado = 'aceptada' ORDER BY id DESC`,
-      [miId, miId]
+       WHERE (de_id = $1 OR para_id = $1) AND estado = 'aceptada' ORDER BY id DESC`,
+      [miId]
     );
 
-    const contactos = aceptadas.map((s) => ({
+    const contactos = acepRes.rows.map((s) => ({
       otro_id: s.de_id === miId ? s.para_id : s.de_id,
       etiqueta: s.de_id === miId ? '#' + s.para_id : `${s.de_nombre} (#${s.de_id})`
     }));
 
-    res.json({ miId, pendientes, contactos });
+    res.json({ miId, pendientes: pendRes.rows, contactos });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al cargar mensajes privados.' });
   }
 });
 
-// Enviar solicitud de chat privado a otro usuario
 app.post('/api/mp/solicitar', async (req, res) => {
   try {
     const miId = tokenAIdPublico(req.headers['x-user-token']);
@@ -466,26 +405,27 @@ app.post('/api/mp/solicitar', async (req, res) => {
       return res.status(400).json({ error: 'ID de destino no válido.' });
     }
 
-    const existente = await dbGet(
+    const exRes = await pool.query(
       `SELECT * FROM solicitudes
-       WHERE (de_id = ? AND para_id = ?) OR (de_id = ? AND para_id = ?)`,
-      [miId, paraId, paraId, miId]
+       WHERE (de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)`,
+      [miId, paraId]
     );
+    const existente = exRes.rows[0];
 
     if (existente) {
       if (existente.estado === 'aceptada') {
         return res.status(400).json({ error: 'Ya estás conectado con este usuario.' });
       }
       if (existente.de_id === paraId && existente.estado === 'pendiente') {
-        await dbRun(`UPDATE solicitudes SET estado = 'aceptada' WHERE id = ?`, [existente.id]);
+        await pool.query(`UPDATE solicitudes SET estado = 'aceptada' WHERE id = $1`, [existente.id]);
         return res.json({ ok: true, mensaje: '¡Solicitud mutua aceptada!' });
       }
       return res.status(400).json({ error: 'Ya enviaste una solicitud a este usuario.' });
     }
 
     const fecha = new Date().toISOString();
-    await dbRun(
-      `INSERT INTO solicitudes (de_id, de_nombre, para_id, estado, fecha) VALUES (?, ?, ?, 'pendiente', ?)`,
+    await pool.query(
+      `INSERT INTO solicitudes (de_id, de_nombre, para_id, estado, fecha) VALUES ($1, $2, $3, 'pendiente', $4)`,
       [miId, miNombre, paraId, fecha]
     );
 
@@ -496,21 +436,20 @@ app.post('/api/mp/solicitar', async (req, res) => {
   }
 });
 
-// Aceptar o rechazar una solicitud
 app.post('/api/mp/solicitudes/:id/responder', async (req, res) => {
   try {
     const miId = tokenAIdPublico(req.headers['x-user-token']);
     if (!miId) return res.status(401).json({ error: 'Token inválido.' });
 
     const id = parseInt(req.params.id, 10);
-    const accion = req.body.accion; // 'aceptar' o 'rechazar'
-    const sol = await dbGet('SELECT * FROM solicitudes WHERE id = ? AND para_id = ?', [id, miId]);
-    if (!sol) return res.status(404).json({ error: 'Solicitud no encontrada.' });
+    const accion = req.body.accion;
+    const solRes = await pool.query('SELECT * FROM solicitudes WHERE id = $1 AND para_id = $2', [id, miId]);
+    if (solRes.rows.length === 0) return res.status(404).json({ error: 'Solicitud no encontrada.' });
 
     if (accion === 'aceptar') {
-      await dbRun(`UPDATE solicitudes SET estado = 'aceptada' WHERE id = ?`, [id]);
+      await pool.query(`UPDATE solicitudes SET estado = 'aceptada' WHERE id = $1`, [id]);
     } else {
-      await dbRun('DELETE FROM solicitudes WHERE id = ?', [id]);
+      await pool.query('DELETE FROM solicitudes WHERE id = $1', [id]);
     }
 
     res.json({ ok: true });
@@ -520,35 +459,33 @@ app.post('/api/mp/solicitudes/:id/responder', async (req, res) => {
   }
 });
 
-// Leer historial de chat privado con un contacto aceptado
 app.get('/api/mp/chat/:otroId', async (req, res) => {
   try {
     const miId = tokenAIdPublico(req.headers['x-user-token']);
     if (!miId) return res.status(401).json({ error: 'Token inválido.' });
 
     const otroId = (req.params.otroId || '').trim().toLowerCase().replace('#', '');
-    const conexion = await dbGet(
+    const conRes = await pool.query(
       `SELECT id FROM solicitudes
-       WHERE ((de_id = ? AND para_id = ?) OR (de_id = ? AND para_id = ?)) AND estado = 'aceptada'`,
-      [miId, otroId, otroId, miId]
+       WHERE ((de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)) AND estado = 'aceptada'`,
+      [miId, otroId]
     );
-    if (!conexion) return res.status(403).json({ error: 'No tienes permiso para chatear con este usuario.' });
+    if (conRes.rows.length === 0) return res.status(403).json({ error: 'No tienes permiso para chatear con este usuario.' });
 
-    const mensajes = await dbAll(
+    const msgRes = await pool.query(
       `SELECT id, de_id, para_id, contenido, fecha FROM mensajes_privados
-       WHERE (de_id = ? AND para_id = ?) OR (de_id = ? AND para_id = ?)
+       WHERE (de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)
        ORDER BY id ASC LIMIT 100`,
-      [miId, otroId, otroId, miId]
+      [miId, otroId]
     );
 
-    res.json({ mensajes });
+    res.json({ mensajes: msgRes.rows });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al cargar el chat.' });
   }
 });
 
-// Enviar un mensaje privado
 app.post('/api/mp/chat/:otroId', async (req, res) => {
   try {
     const miId = tokenAIdPublico(req.headers['x-user-token']);
@@ -558,20 +495,20 @@ app.post('/api/mp/chat/:otroId', async (req, res) => {
     const contenido = (req.body.contenido || '').trim().slice(0, 1500);
     if (!contenido) return res.status(400).json({ error: 'El mensaje está vacío.' });
 
-    const conexion = await dbGet(
+    const conRes = await pool.query(
       `SELECT id FROM solicitudes
-       WHERE ((de_id = ? AND para_id = ?) OR (de_id = ? AND para_id = ?)) AND estado = 'aceptada'`,
-      [miId, otroId, otroId, miId]
+       WHERE ((de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)) AND estado = 'aceptada'`,
+      [miId, otroId]
     );
-    if (!conexion) return res.status(403).json({ error: 'Primero deben aceptar la solicitud.' });
+    if (conRes.rows.length === 0) return res.status(403).json({ error: 'Primero deben aceptar la solicitud.' });
 
     const fecha = new Date().toISOString();
-    const result = await dbRun(
-      'INSERT INTO mensajes_privados (de_id, para_id, contenido, fecha) VALUES (?, ?, ?, ?)',
+    const insRes = await pool.query(
+      'INSERT INTO mensajes_privados (de_id, para_id, contenido, fecha) VALUES ($1, $2, $3, $4) RETURNING id',
       [miId, otroId, contenido, fecha]
     );
 
-    res.status(201).json({ id: result.lastID, de_id: miId, para_id: otroId, contenido, fecha });
+    res.status(201).json({ id: insRes.rows[0].id, de_id: miId, para_id: otroId, contenido, fecha });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'No se pudo enviar el mensaje privado.' });
@@ -582,6 +519,13 @@ app.use((err, _req, res, _next) => {
   if (err) return res.status(400).json({ error: err.message });
 });
 
-app.listen(PORT, () => {
-  console.log(`Servidor de Daithona corriendo en http://localhost:${PORT}`);
-});
+inicializarBD()
+  .then(() => {
+    app.listen(PORT, () => {
+      console.log(`Servidor de Daithona corriendo en http://localhost:${PORT}`);
+    });
+  })
+  .catch((err) => {
+    console.error('Error crítico al iniciar la base de datos:', err);
+    process.exit(1);
+  });
