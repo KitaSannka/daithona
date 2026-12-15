@@ -1,7 +1,7 @@
 /* =====================================================
    DAITHONA - server.js
-   Backend permanente con PostgreSQL (Neon), Tokens,
-   Modo Admin, Borrado y Mensajes Privados (MP)
+   Backend permanente con PostgreSQL (Neon), Privacidad,
+   Modo Admin, Borrado e Imágenes en Mensajes Privados
    ===================================================== */
 
 const express = require('express');
@@ -11,7 +11,7 @@ const crypto = require('crypto');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
-const ADMIN_KEY = process.env.ADMIN_KEY || 'daithona2026';
+const ADMIN_KEY = process.env.ADMIN_KEY || 'Idksoyunamulti';
 
 // 1. Conexión a PostgreSQL (Neon)
 const pool = new Pool({
@@ -19,7 +19,7 @@ const pool = new Pool({
   ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false
 });
 
-// 2. Configuración de Multer en memoria (máx. 2 MB) para guardar imágenes en BD permanente
+// 2. Configuración de Multer en memoria (máx. 2 MB)
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024 },
@@ -35,7 +35,7 @@ function archivoADataUrl(file) {
   return `data:${file.mimetype};base64,${file.buffer.toString('base64')}`;
 }
 
-// 3. Crear tablas automáticamente en Neon si no existen
+// 3. Crear y migrar tablas automáticamente en Neon
 async function inicializarBD() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS secuencia (
@@ -88,6 +88,13 @@ async function inicializarBD() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS usuarios_privacidad (
+      user_id TEXT PRIMARY KEY,
+      ocultar_mp BOOLEAN NOT NULL DEFAULT FALSE
+    )
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS solicitudes (
       id SERIAL PRIMARY KEY,
       de_id TEXT NOT NULL,
@@ -105,9 +112,14 @@ async function inicializarBD() {
       de_id TEXT NOT NULL,
       para_id TEXT NOT NULL,
       contenido TEXT NOT NULL,
+      imagen TEXT,
       fecha TEXT NOT NULL
     )
   `);
+
+  // Migración segura si la tabla mensajes_privados ya existía sin columna imagen
+  await pool.query(`ALTER TABLE mensajes_privados ADD COLUMN IF NOT EXISTS imagen TEXT`);
+
   console.log('Tablas de PostgreSQL (Neon) listas.');
 }
 
@@ -130,14 +142,42 @@ function esAdminValido(req) {
 app.use(express.json());
 app.use(express.static(__dirname));
 
-// 5. Rutas de la API
+// 5. Rutas de Administrador y Privacidad de Usuario
 app.post('/api/admin/verificar', (req, res) => {
   if (esAdminValido(req)) return res.json({ ok: true });
   return res.status(401).json({ error: 'Clave de administrador incorrecta.' });
 });
 
-app.get('/api/datos', async (_req, res) => {
+app.post('/api/usuario/privacidad', async (req, res) => {
   try {
+    const miId = tokenAIdPublico(req.headers['x-user-token']);
+    if (!miId) return res.status(401).json({ error: 'Token inválido.' });
+
+    const ocultar = Boolean(req.body.ocultar);
+    await pool.query(
+      `INSERT INTO usuarios_privacidad (user_id, ocultar_mp)
+       VALUES ($1, $2)
+       ON CONFLICT (user_id) DO UPDATE SET ocultar_mp = $2`,
+      [miId, ocultar]
+    );
+    res.json({ ok: true, ocultar_mp: ocultar });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo actualizar la privacidad.' });
+  }
+});
+
+// 6. Obtener datos públicos (SIN exponer IDs de autores para proteger la privacidad)
+app.get('/api/datos', async (req, res) => {
+  try {
+    const miId = tokenAIdPublico(req.headers['x-user-token']);
+
+    const privRes = await pool.query('SELECT user_id, ocultar_mp FROM usuarios_privacidad');
+    const ocultarMap = {};
+    privRes.rows.forEach((u) => {
+      if (u.ocultar_mp) ocultarMap[u.user_id] = true;
+    });
+
     const tabRes = await pool.query(
       'SELECT no, titulo, descripcion, nombre, autor_id, thumb, fecha FROM tableros ORDER BY no DESC'
     );
@@ -151,10 +191,13 @@ app.get('/api/datos', async (_req, res) => {
     const mapaRespuestas = {};
     respRes.rows.forEach((r) => {
       if (!mapaRespuestas[r.post_no]) mapaRespuestas[r.post_no] = [];
+      const esMio = Boolean(miId && r.autor_id === miId);
+      const permiteMp = Boolean(!ocultarMap[r.autor_id] && (!miId || r.autor_id !== miId));
       mapaRespuestas[r.post_no].push({
         no: r.no,
         nombre: r.nombre,
-        autor_id: r.autor_id,
+        es_mio: esMio,
+        permite_mp: permiteMp,
         contenido: r.contenido,
         imagen: r.imagen,
         fecha: r.fecha,
@@ -162,12 +205,32 @@ app.get('/api/datos', async (_req, res) => {
       });
     });
 
+    const tablerosSeguros = tabRes.rows.map((t) => ({
+      no: t.no,
+      titulo: t.titulo,
+      descripcion: t.descripcion,
+      nombre: t.nombre,
+      es_mio: Boolean(miId && t.autor_id === miId),
+      permite_mp: Boolean(!ocultarMap[t.autor_id] && (!miId || t.autor_id !== miId)),
+      thumb: t.thumb,
+      fecha: t.fecha
+    }));
+
     const postsCompletos = postRes.rows.map((p) => ({
-      ...p,
+      no: p.no,
+      tablero: p.tablero,
+      titulo: p.titulo,
+      contenido: p.contenido,
+      nombre: p.nombre,
+      es_mio: Boolean(miId && p.autor_id === miId),
+      permite_mp: Boolean(!ocultarMap[p.autor_id] && (!miId || p.autor_id !== miId)),
+      thumb: p.thumb,
+      fecha: p.fecha,
+      bump: p.bump,
       respuestas: mapaRespuestas[p.no] || []
     }));
 
-    res.json({ tableros: tabRes.rows, posts: postsCompletos });
+    res.json({ tableros: tablerosSeguros, posts: postsCompletos });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al cargar los datos del foro.' });
@@ -206,7 +269,9 @@ app.post('/api/tableros', upload.single('thumbnail'), async (req, res) => {
       [no, titulo, descripcion, nombre, autorId, token, thumb, fecha]
     );
 
-    res.status(201).json({ no, titulo, descripcion, nombre, autor_id: autorId, thumb, fecha });
+    res.status(201).json({
+      no, titulo, descripcion, nombre, es_mio: true, permite_mp: false, thumb, fecha
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'No se pudo crear el tablero.' });
@@ -265,7 +330,7 @@ app.post('/api/posts', upload.single('thumbnail'), async (req, res) => {
     );
 
     res.status(201).json({
-      no, tablero, titulo, contenido, nombre, autor_id: autorId, thumb, fecha, bump: fecha, respuestas: []
+      no, tablero, titulo, contenido, nombre, es_mio: true, permite_mp: false, thumb, fecha, bump: fecha, respuestas: []
     });
   } catch (err) {
     console.error(err);
@@ -332,7 +397,9 @@ app.post('/api/posts/:no/respuestas', upload.single('imagen'), async (req, res) 
 
     await pool.query('UPDATE posts SET bump = $1 WHERE no = $2', [fecha, postNo]);
 
-    res.status(201).json({ no, nombre, autor_id: autorId, contenido, imagen, fecha, padre });
+    res.status(201).json({
+      no, nombre, es_mio: true, permite_mp: false, contenido, imagen, fecha, padre
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'No se pudo enviar la respuesta.' });
@@ -361,7 +428,7 @@ app.delete('/api/respuestas/:no', async (req, res) => {
 });
 
 // =====================================================
-// 6. Sistema de Solicitudes y Mensajes Privados (MP)
+// 7. Sistema de Solicitudes y Mensajes Privados (MP)
 // =====================================================
 
 app.get('/api/mp/bandeja', async (req, res) => {
@@ -369,8 +436,11 @@ app.get('/api/mp/bandeja', async (req, res) => {
     const miId = tokenAIdPublico(req.headers['x-user-token']);
     if (!miId) return res.status(401).json({ error: 'Token inválido.' });
 
+    const privRes = await pool.query('SELECT ocultar_mp FROM usuarios_privacidad WHERE user_id = $1', [miId]);
+    const ocultarMp = privRes.rows[0] ? Boolean(privRes.rows[0].ocultar_mp) : false;
+
     const pendRes = await pool.query(
-      `SELECT id, de_id, de_nombre, fecha FROM solicitudes
+      `SELECT id, de_nombre, fecha FROM solicitudes
        WHERE para_id = $1 AND estado = 'pendiente' ORDER BY id DESC`,
       [miId]
     );
@@ -381,28 +451,51 @@ app.get('/api/mp/bandeja', async (req, res) => {
       [miId]
     );
 
-    const contactos = acepRes.rows.map((s) => ({
-      otro_id: s.de_id === miId ? s.para_id : s.de_id,
-      etiqueta: s.de_id === miId ? '#' + s.para_id : `${s.de_nombre} (#${s.de_id})`
-    }));
+    const contactos = acepRes.rows.map((s, idx) => {
+      const otroId = s.de_id === miId ? s.para_id : s.de_id;
+      const nombreVisible = s.de_id === miId ? `chat #${s.id}` : `${s.de_nombre} (chat #${s.id})`;
+      return {
+        otro_id: otroId,
+        etiqueta: nombreVisible
+      };
+    });
 
-    res.json({ miId, pendientes: pendRes.rows, contactos });
+    res.json({ miId, ocultarMp, pendientes: pendRes.rows, contactos });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al cargar mensajes privados.' });
   }
 });
 
+// Enviar solicitud de chat privado de forma anónima a partir del número de post/respuesta/tablero
 app.post('/api/mp/solicitar', async (req, res) => {
   try {
     const miId = tokenAIdPublico(req.headers['x-user-token']);
     if (!miId) return res.status(401).json({ error: 'Token inválido.' });
 
-    const paraId = (req.body.paraId || '').trim().toLowerCase().replace('#', '');
+    const tipo = req.body.tipo;
+    const no = parseInt(req.body.no, 10);
     const miNombre = (req.body.miNombre || '').trim().slice(0, 30) || 'anónimo';
 
+    if (!no || !['post', 'respuesta', 'tablero'].includes(tipo)) {
+      return res.status(400).json({ error: 'Publicación de destino no válida.' });
+    }
+
+    const tabla = tipo === 'post' ? 'posts' : tipo === 'respuesta' ? 'respuestas' : 'tableros';
+    const itemRes = await pool.query(`SELECT autor_id FROM ${tabla} WHERE no = $1`, [no]);
+    if (itemRes.rows.length === 0) {
+      return res.status(404).json({ error: 'La publicación ya no existe.' });
+    }
+
+    const paraId = itemRes.rows[0].autor_id;
     if (!paraId || paraId === miId) {
-      return res.status(400).json({ error: 'ID de destino no válido.' });
+      return res.status(400).json({ error: 'No puedes enviarte una solicitud a ti mismo.' });
+    }
+
+    // Verificar si el usuario destino activó el modo privacidad
+    const privRes = await pool.query('SELECT ocultar_mp FROM usuarios_privacidad WHERE user_id = $1', [paraId]);
+    if (privRes.rows[0] && privRes.rows[0].ocultar_mp) {
+      return res.status(403).json({ error: 'Este usuario tiene las solicitudes privadas desactivadas.' });
     }
 
     const exRes = await pool.query(
@@ -414,11 +507,11 @@ app.post('/api/mp/solicitar', async (req, res) => {
 
     if (existente) {
       if (existente.estado === 'aceptada') {
-        return res.status(400).json({ error: 'Ya estás conectado con este usuario.' });
+        return res.status(400).json({ error: 'Ya tienes un chat activo con este usuario.' });
       }
       if (existente.de_id === paraId && existente.estado === 'pendiente') {
         await pool.query(`UPDATE solicitudes SET estado = 'aceptada' WHERE id = $1`, [existente.id]);
-        return res.json({ ok: true, mensaje: '¡Solicitud mutua aceptada!' });
+        return res.json({ ok: true, mensaje: '¡Solicitud mutua aceptada! Ya pueden chatear.' });
       }
       return res.status(400).json({ error: 'Ya enviaste una solicitud a este usuario.' });
     }
@@ -429,7 +522,7 @@ app.post('/api/mp/solicitar', async (req, res) => {
       [miId, miNombre, paraId, fecha]
     );
 
-    res.status(201).json({ ok: true, mensaje: 'Solicitud enviada a #' + paraId });
+    res.status(201).json({ ok: true, mensaje: 'Solicitud de chat privado enviada.' });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'No se pudo enviar la solicitud.' });
@@ -459,6 +552,26 @@ app.post('/api/mp/solicitudes/:id/responder', async (req, res) => {
   }
 });
 
+// Eliminar un contacto / desconectar chat
+app.delete('/api/mp/contacto/:otroId', async (req, res) => {
+  try {
+    const miId = tokenAIdPublico(req.headers['x-user-token']);
+    if (!miId) return res.status(401).json({ error: 'Token inválido.' });
+
+    const otroId = (req.params.otroId || '').trim().toLowerCase().replace('#', '');
+    await pool.query(
+      `DELETE FROM solicitudes
+       WHERE (de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)`,
+      [miId, otroId]
+    );
+    res.json({ ok: true });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'Error al eliminar el contacto.' });
+  }
+});
+
+// Obtener mensajes del chat privado
 app.get('/api/mp/chat/:otroId', async (req, res) => {
   try {
     const miId = tokenAIdPublico(req.headers['x-user-token']);
@@ -470,30 +583,43 @@ app.get('/api/mp/chat/:otroId', async (req, res) => {
        WHERE ((de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)) AND estado = 'aceptada'`,
       [miId, otroId]
     );
-    if (conRes.rows.length === 0) return res.status(403).json({ error: 'No tienes permiso para chatear con este usuario.' });
+    if (conRes.rows.length === 0) return res.status(403).json({ error: 'Este chat ya no está activo.' });
 
     const msgRes = await pool.query(
-      `SELECT id, de_id, para_id, contenido, fecha FROM mensajes_privados
+      `SELECT id, de_id, contenido, imagen, fecha FROM mensajes_privados
        WHERE (de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)
-       ORDER BY id ASC LIMIT 100`,
+       ORDER BY id ASC LIMIT 120`,
       [miId, otroId]
     );
 
-    res.json({ mensajes: msgRes.rows });
+    const mensajesSeguros = msgRes.rows.map((m) => ({
+      id: m.id,
+      es_mio: m.de_id === miId,
+      contenido: m.contenido,
+      imagen: m.imagen,
+      fecha: m.fecha
+    }));
+
+    res.json({ mensajes: mensajesSeguros });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Error al cargar el chat.' });
   }
 });
 
-app.post('/api/mp/chat/:otroId', async (req, res) => {
+// Enviar mensaje privado (texto máx. 500 caracteres y/o imagen máx. 2 MB)
+app.post('/api/mp/chat/:otroId', upload.single('imagen'), async (req, res) => {
   try {
     const miId = tokenAIdPublico(req.headers['x-user-token']);
     if (!miId) return res.status(401).json({ error: 'Token inválido.' });
 
     const otroId = (req.params.otroId || '').trim().toLowerCase().replace('#', '');
-    const contenido = (req.body.contenido || '').trim().slice(0, 1500);
-    if (!contenido) return res.status(400).json({ error: 'El mensaje está vacío.' });
+    const contenido = (req.body.contenido || '').trim().slice(0, 500);
+    const imagen = archivoADataUrl(req.file);
+
+    if (!contenido && !imagen) {
+      return res.status(400).json({ error: 'Escribe un mensaje o adjunta una imagen.' });
+    }
 
     const conRes = await pool.query(
       `SELECT id FROM solicitudes
@@ -504,11 +630,17 @@ app.post('/api/mp/chat/:otroId', async (req, res) => {
 
     const fecha = new Date().toISOString();
     const insRes = await pool.query(
-      'INSERT INTO mensajes_privados (de_id, para_id, contenido, fecha) VALUES ($1, $2, $3, $4) RETURNING id',
-      [miId, otroId, contenido, fecha]
+      'INSERT INTO mensajes_privados (de_id, para_id, contenido, imagen, fecha) VALUES ($1, $2, $3, $4, $5) RETURNING id',
+      [miId, otroId, contenido, imagen, fecha]
     );
 
-    res.status(201).json({ id: insRes.rows[0].id, de_id: miId, para_id: otroId, contenido, fecha });
+    res.status(201).json({
+      id: insRes.rows[0].id,
+      es_mio: true,
+      contenido,
+      imagen,
+      fecha
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'No se pudo enviar el mensaje privado.' });
