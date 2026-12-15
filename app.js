@@ -1,6 +1,6 @@
 /* =====================================================
-   DAITHONA - app.js
-   Conectado al backend con Privacidad, Admin y Chat MP
+   DAITHONA - app.js (Completo)
+   Pestaña dedicada de Chats, Privacidad, Admin y Hora Corta
    ===================================================== */
 (function () {
   'use strict';
@@ -49,7 +49,7 @@
   var intervaloChat = null;
   var solicitudChatSeq = 0;
   var ultimoMsgIdChat = 0;
-  var chatRenderizadoPara = null;
+  var refrescandoChat = false;
   var enviandoMP = false;
 
   function headersAuth(extra) {
@@ -91,16 +91,17 @@
       estado.pendientes = json.pendientes || [];
       estado.contactos = json.contactos || [];
 
-      // Si el chat abierto fue eliminado por el otro usuario, cerrarlo limpiamente
       if (estado.chatActivo) {
         var sigueActivo = estado.contactos.some(function (c) { return c.otro_id === estado.chatActivo; });
-        if (!sigueActivo && estado.contactos.length >= 0) {
+        if (!sigueActivo) {
           cerrarChatMP();
         }
       }
 
-      renderPanelUsuario();
-      renderPanelMP();
+      renderPanelUsuario(ruta());
+      if (ruta().vista === 'chats') {
+        renderPanelMP();
+      }
     } catch (e) {}
   }
 
@@ -159,15 +160,19 @@
   function dosD(n) { return (n < 10 ? '0' : '') + n; }
   function claveDe(d) { return d.getFullYear() + '-' + dosD(d.getMonth() + 1) + '-' + dosD(d.getDate()); }
   function claveDia(iso) { return claveDe(new Date(iso)); }
+
+  // Solo muestra la hora (HH:MM)
   function formatoFecha(iso) {
     var d = new Date(iso);
-    return dosD(d.getDate()) + '/' + dosD(d.getMonth() + 1) + '/' + d.getFullYear() +
-           ' ' + dosD(d.getHours()) + ':' + dosD(d.getMinutes());
+    return dosD(d.getHours()) + ':' + dosD(d.getMinutes());
   }
 
   /* ---------- Rutas ---------- */
   function ruta() {
     var h = location.hash.replace('#', ''), m;
+    if (h === 'chats') {
+      return { vista: 'chats', tablero: null };
+    }
     if ((m = /^hilo-(\d+)$/.exec(h))) {
       var p = buscarPost(+m[1]);
       if (p) return { vista: 'hilo', post: p, tablero: p.tablero };
@@ -187,6 +192,7 @@
   function volverAlListado() {
     var r = ruta();
     if (r.vista === 'hilo') ir(r.tablero ? 'tablero-' + r.tablero : '');
+    else if (r.vista === 'chats') ir('');
     else render();
   }
 
@@ -243,7 +249,7 @@
     }
   }
 
-  /* ---------- Dibujar Metadatos (SIN IDs públicos) ---------- */
+  /* ---------- Dibujar Metadatos (SIN IDs públicos y solo hora) ---------- */
   function meta(item, no, tipoItem, postPadreNo) {
     var partes = [
       'por ',
@@ -251,7 +257,6 @@
       ' · ' + formatoFecha(item.fecha) + ' · no.' + no
     ];
 
-    // Botón [ + mp ] solo si el autor tiene privacidad abierta y no eres tú
     if (item.permite_mp && tipoItem) {
       var btnCon = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp ]' });
       btnCon.addEventListener('click', function (e) {
@@ -261,7 +266,6 @@
       partes.push(btnCon);
     }
 
-    // Botón [ borrar ] si es tuyo o si tienes modo Admin activo
     var puedeBorrar = Boolean(adminKey) || Boolean(item.es_mio);
     if (puedeBorrar && tipoItem) {
       var btnDel = el('a', { href: '#', clase: 'btn-borrar', texto: '[ borrar ]' });
@@ -289,18 +293,24 @@
   function render() {
     var r = ruta();
     if (r.tablero !== ambitoPrevio) { limpiarFiltros(); ambitoPrevio = r.tablero; }
+    var enChats = r.vista === 'chats';
     var enHilo = r.vista === 'hilo';
 
     renderTableros(r);
     renderCalendario(r);
     renderInfoTablero(r);
-    renderPanelUsuario();
+    renderPanelUsuario(r);
 
-    $('hilo').hidden = !enHilo;
-    $('crear').hidden = enHilo;
-    $('feed').hidden = enHilo;
+    $('vista-chats').hidden = !enChats;
+    $('hilo').hidden = enChats || !enHilo;
+    $('crear').hidden = enChats || enHilo;
+    $('feed').hidden = enChats || enHilo;
 
-    if (enHilo) {
+    if (enChats) {
+      $('filtro').hidden = true;
+      $('paginacion').hidden = true;
+      renderPanelMP();
+    } else if (enHilo) {
       $('filtro').hidden = true;
       $('paginacion').hidden = true;
       renderHilo(r);
@@ -310,13 +320,19 @@
     }
   }
 
-  function renderPanelUsuario() {
+  function renderPanelUsuario(r) {
+    r = r || ruta();
     if ($('mi-id-texto')) {
       if (!estado.miId) $('mi-id-texto').textContent = '•••••';
       else $('mi-id-texto').textContent = estado.verMiId ? '#' + estado.miId : '•••••';
     }
     if ($('toggle-ver-id')) {
       $('toggle-ver-id').textContent = estado.verMiId ? '[ ocultar ]' : '[ ver ]';
+    }
+    if ($('link-chats')) {
+      var pend = estado.pendientes.length;
+      $('link-chats').textContent = pend > 0 ? '[ chats (' + pend + ') ]' : '[ chats ]';
+      $('link-chats').className = r.vista === 'chats' ? 'activo' : '';
     }
     if ($('toggle-privacidad')) {
       $('toggle-privacidad').textContent = estado.ocultarMp
@@ -355,7 +371,7 @@
 
     solDiv.innerHTML = '';
     if (estado.pendientes.length) {
-      solDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'solicitudes (' + estado.pendientes.length + '):' }));
+      solDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'solicitudes pendientes (' + estado.pendientes.length + '):' }));
       estado.pendientes.forEach(function (s) {
         var btnOk = el('a', { href: '#', texto: '[ aceptar ]' });
         btnOk.addEventListener('click', async function (e) {
@@ -380,30 +396,33 @@
         });
 
         solDiv.appendChild(el('div', { clase: 'mp-item' }, [
-          el('span', { texto: 'de ' + s.de_nombre + ' ' }),
+          el('span', { texto: 'solicitud de ' + s.de_nombre + ' · ' }),
           btnOk, ' ', btnNo
         ]));
       });
+      solDiv.appendChild(el('hr'));
     }
 
     conDiv.innerHTML = '';
     if (!estado.contactos.length) {
-      conDiv.appendChild(el('p', { clase: 'vacio', texto: 'sin contactos mp aún.' }));
+      conDiv.appendChild(el('p', { clase: 'vacio', texto: 'todavía no tienes chats activos. haz clic en [ + mp ] junto a un usuario en el foro para enviar solicitud.' }));
     } else {
-      conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'chats activos:' }));
+      conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'tus chats activos:' }));
+      var lista = el('div', { clase: 'mp-lista-chats' });
       estado.contactos.forEach(function (c) {
-        var a = el('a', { href: '#', texto: 'abrir ' + c.etiqueta });
+        var a = el('a', { href: '#', texto: c.etiqueta });
         if (estado.chatActivo === c.otro_id) a.style.fontWeight = 'bold';
         a.addEventListener('click', function (e) {
           e.preventDefault();
           abrirChatMP(c.otro_id, c.etiqueta);
         });
-        conDiv.appendChild(el('div', { clase: 'mp-item' }, [a]));
+        lista.appendChild(el('div', { clase: 'mp-item' }, [a]));
       });
+      conDiv.appendChild(lista);
     }
   }
 
-  /* ---------- Chat Privado Separado (Centro) ---------- */
+  /* ---------- Chat Privado en la Pestaña #chats ---------- */
   function limpiarImagenMP() {
     if ($('mp-imagen')) $('mp-imagen').value = '';
     if ($('mp-preview-box')) $('mp-preview-box').hidden = true;
@@ -423,23 +442,23 @@
     solicitudChatSeq++;
     estado.chatActivo = null;
     estado.chatTitulo = '';
-    chatRenderizadoPara = null;
     ultimoMsgIdChat = 0;
+    refrescandoChat = false;
     if (intervaloChat) {
       clearInterval(intervaloChat);
       intervaloChat = null;
     }
     if ($('mp-chat-box')) $('mp-chat-box').hidden = true;
     limpiarImagenMP();
-    renderPanelMP();
+    if (ruta().vista === 'chats') renderPanelMP();
   }
 
   async function abrirChatMP(otroId, etiqueta) {
     solicitudChatSeq++;
     estado.chatActivo = otroId;
     estado.chatTitulo = etiqueta;
-    chatRenderizadoPara = otroId;
     ultimoMsgIdChat = 0;
+    refrescandoChat = false;
 
     $('mp-chat-box').hidden = false;
     $('mp-chat-titulo').textContent = 'chat privado · ' + etiqueta;
@@ -449,12 +468,13 @@
     limpiarImagenMP();
     renderPanelMP();
 
-    $('mp-chat-box').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     await refrescarMensajesChat(true);
 
     if (intervaloChat) clearInterval(intervaloChat);
     intervaloChat = setInterval(function () {
-      if (estado.chatActivo) refrescarMensajesChat(false);
+      if (estado.chatActivo && ruta().vista === 'chats') {
+        refrescarMensajesChat(false);
+      }
     }, 3500);
   }
 
@@ -478,13 +498,42 @@
     return el('div', { clase: 'mp-msg ' + (m.es_mio ? 'mio' : 'otro') }, hijos);
   }
 
+  function insertarMensajesEnCaja(lista, forzarScroll) {
+    var caja = $('mp-chat-mensajes');
+    if (!caja) return;
+    var estabaAbajo = (caja.scrollHeight - caja.scrollTop - caja.clientHeight) < 80;
+
+    if (ultimoMsgIdChat === 0 && !lista.length) {
+      caja.innerHTML = '';
+      caja.appendChild(el('p', { clase: 'vacio', texto: 'no hay mensajes aún. ¡di hola!' }));
+      return;
+    }
+
+    var nuevos = lista.filter(function (m) { return m.id > ultimoMsgIdChat; });
+    if (nuevos.length > 0) {
+      var placeholderVacio = caja.querySelector('.vacio');
+      if (placeholderVacio) placeholderVacio.remove();
+
+      nuevos.forEach(function (m) {
+        caja.appendChild(crearNodoMensajeMP(m));
+        if (m.id > ultimoMsgIdChat) ultimoMsgIdChat = m.id;
+      });
+
+      if (forzarScroll || estabaAbajo) {
+        caja.scrollTop = caja.scrollHeight;
+      }
+    }
+  }
+
   async function refrescarMensajesChat(forzarScroll) {
     var destino = estado.chatActivo;
-    if (!destino) return;
+    if (!destino || refrescandoChat) return;
     var seq = solicitudChatSeq;
+    refrescandoChat = true;
 
     try {
-      var res = await fetch('/api/mp/chat/' + destino, { headers: headersAuth() });
+      var url = '/api/mp/chat/' + destino + (ultimoMsgIdChat > 0 ? '?after=' + ultimoMsgIdChat : '');
+      var res = await fetch(url, { headers: headersAuth() });
       if (seq !== solicitudChatSeq || estado.chatActivo !== destino) return;
       if (!res.ok) {
         if (res.status === 403) cerrarChatMP();
@@ -493,35 +542,11 @@
       var data = await res.json();
       if (seq !== solicitudChatSeq || estado.chatActivo !== destino) return;
 
-      var lista = data.mensajes || [];
-      var caja = $('mp-chat-mensajes');
-      var estabaAbajo = (caja.scrollHeight - caja.scrollTop - caja.clientHeight) < 80;
-
-      // Si es la primera carga de este chat, limpiar mensaje de "cargando..."
-      if (ultimoMsgIdChat === 0) {
-        caja.innerHTML = '';
-        if (!lista.length) {
-          caja.appendChild(el('p', { clase: 'vacio', texto: 'no hay mensajes aún. ¡di hola!' }));
-          return;
-        }
-      }
-
-      // Agregar solo los mensajes nuevos para no hacer parpadear las imágenes
-      var nuevos = lista.filter(function (m) { return m.id > ultimoMsgIdChat; });
-      if (nuevos.length > 0) {
-        var placeholderVacio = caja.querySelector('.vacio');
-        if (placeholderVacio) placeholderVacio.remove();
-
-        nuevos.forEach(function (m) {
-          caja.appendChild(crearNodoMensajeMP(m));
-          if (m.id > ultimoMsgIdChat) ultimoMsgIdChat = m.id;
-        });
-
-        if (forzarScroll || estabaAbajo) {
-          caja.scrollTop = caja.scrollHeight;
-        }
-      }
-    } catch (e) {}
+      insertarMensajesEnCaja(data.mensajes || [], forzarScroll);
+    } catch (e) {
+    } finally {
+      refrescandoChat = false;
+    }
   }
 
   function renderTableros(r) {
@@ -814,6 +839,13 @@
     ir('');
   });
 
+  if ($('volver-desde-chats')) {
+    $('volver-desde-chats').addEventListener('click', function (e) {
+      e.preventDefault();
+      ir('');
+    });
+  }
+
   $('cal-anterior').addEventListener('click', function (e) {
     e.preventDefault();
     estado.mes--;
@@ -855,16 +887,14 @@
     render();
   });
 
-  // Botón para ver / ocultar el propio ID
   if ($('toggle-ver-id')) {
     $('toggle-ver-id').addEventListener('click', function (e) {
       e.preventDefault();
       estado.verMiId = !estado.verMiId;
-      renderPanelUsuario();
+      renderPanelUsuario(ruta());
     });
   }
 
-  // Botón para activar / desactivar privacidad de solicitudes MP
   if ($('toggle-privacidad')) {
     $('toggle-privacidad').addEventListener('click', async function (e) {
       e.preventDefault();
@@ -877,7 +907,7 @@
         });
         if (res.ok) {
           estado.ocultarMp = nuevoEstado;
-          renderPanelUsuario();
+          renderPanelUsuario(ruta());
           mostrarAviso(
             $('centro'),
             nuevoEstado
@@ -890,7 +920,6 @@
     });
   }
 
-  // Formulario de Admin
   if ($('form-admin')) {
     $('cancelar-admin').addEventListener('click', function (e) {
       e.preventDefault();
@@ -950,7 +979,6 @@
 
     $('mp-input').addEventListener('input', actualizarContadorMP);
 
-    // Enviar con Enter (Shift + Enter para nueva línea)
     $('mp-input').addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
@@ -1000,6 +1028,9 @@
       $('mp-btn-enviar').disabled = true;
       $('mp-btn-enviar').textContent = 'enviando...';
 
+      var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var timer = controller ? setTimeout(function () { controller.abort(); }, 15000) : null;
+
       try {
         var formData = new FormData();
         formData.append('contenido', txt);
@@ -1009,7 +1040,8 @@
         var res = await fetch('/api/mp/chat/' + destino, {
           method: 'POST',
           headers: headersAuth(),
-          body: formData
+          body: formData,
+          signal: controller ? controller.signal : undefined
         });
         var data = await res.json();
 
@@ -1021,10 +1053,14 @@
         $('mp-input').value = '';
         actualizarContadorMP();
         limpiarImagenMP();
-        await refrescarMensajesChat(true);
+
+        if (estado.chatActivo === destino && data && data.id) {
+          insertarMensajesEnCaja([data], true);
+        }
       } catch (err) {
-        mostrarAviso($('mp-chat-box'), 'error de red al enviar el mensaje.', true);
+        mostrarAviso($('mp-chat-box'), 'tardó demasiado o falló la red. intenta de nuevo.', true);
       } finally {
+        if (timer) clearTimeout(timer);
         enviandoMP = false;
         $('mp-btn-enviar').disabled = false;
         $('mp-btn-enviar').textContent = 'enviar';
