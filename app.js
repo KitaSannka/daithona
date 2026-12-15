@@ -51,7 +51,11 @@
     ultimoMsgGlobalVisto: Number(localStorage.getItem('daithona_last_mp_seen') || 0),
     perfilData: null,
     perfilCargando: false,
-    editandoPerfil: false
+    editandoPerfil: false,
+    adminDbData: null,
+    adminDbCargando: false,
+    adminDbTab: 'usuarios',
+    adminDbFiltro: ''
   };
 
   var ambitoPrevio;
@@ -259,6 +263,9 @@
     if (h === 'acceso') {
       return { vista: 'acceso', tablero: null };
     }
+    if (h === 'admin-db') {
+      return { vista: 'admin-db', tablero: null };
+    }
     if ((m = /^perfil-(.+)$/.exec(h))) {
       var uname = m[1];
       try { uname = decodeURIComponent(m[1]); } catch (e) {}
@@ -283,7 +290,7 @@
   function volverAlListado() {
     var r = ruta();
     if (r.vista === 'hilo') ir(r.tablero ? 'tablero-' + r.tablero : '');
-    else if (r.vista === 'chats' || r.vista === 'perfil' || r.vista === 'acceso') ir('');
+    else if (r.vista === 'chats' || r.vista === 'perfil' || r.vista === 'acceso' || r.vista === 'admin-db') ir('');
     else render();
   }
 
@@ -407,14 +414,19 @@
     var enChats = r.vista === 'chats';
     var enPerfil = r.vista === 'perfil';
     var enAcceso = r.vista === 'acceso';
+    var enAdminDb = r.vista === 'admin-db';
     var enHilo = r.vista === 'hilo';
-    var enListado = !enChats && !enPerfil && !enAcceso && !enHilo;
+    var enListado = !enChats && !enPerfil && !enAcceso && !enAdminDb && !enHilo;
 
     if ($('nav-foro')) $('nav-foro').className = enListado ? 'activo' : '';
     if ($('nav-chats')) {
       var pend = estado.pendientes.length;
       $('nav-chats').textContent = pend > 0 ? '[ chats (' + pend + ') ]' : '[ chats ]';
       $('nav-chats').className = enChats ? 'activo' : '';
+    }
+    if ($('nav-admin-db')) {
+      $('nav-admin-db').hidden = !adminKey;
+      $('nav-admin-db').className = enAdminDb ? 'activo' : '';
     }
 
     renderTableros(r);
@@ -427,6 +439,7 @@
     $('vista-chats').hidden = !enChats;
     $('vista-perfil').hidden = !enPerfil;
     $('vista-acceso').hidden = !enAcceso;
+    $('vista-admin-db').hidden = !enAdminDb;
     $('hilo').hidden = !enHilo;
     $('crear').hidden = !enListado;
     $('feed').hidden = !enListado;
@@ -442,6 +455,10 @@
     } else if (enAcceso) {
       $('filtro').hidden = true;
       $('paginacion').hidden = true;
+    } else if (enAdminDb) {
+      $('filtro').hidden = true;
+      $('paginacion').hidden = true;
+      renderVistaAdminDB();
     } else if (enHilo) {
       $('filtro').hidden = true;
       $('paginacion').hidden = true;
@@ -532,13 +549,18 @@
     est.innerHTML = '';
     if (adminKey) {
       est.appendChild(el('strong', { texto: 'modo admin activo ' }));
+      var verDb = el('a', { href: '#admin-db', texto: '[ base de datos ]' });
       var salir = el('a', { href: '#', texto: '[ salir ]' });
       salir.addEventListener('click', function (e) {
         e.preventDefault();
         adminKey = '';
+        estado.adminDbData = null;
         sessionStorage.removeItem('daithona_admin_key');
-        render();
+        if (ruta().vista === 'admin-db') ir('');
+        else render();
       });
+      est.appendChild(verDb);
+      est.appendChild(document.createTextNode(' '));
       est.appendChild(salir);
     } else {
       var entrar = el('a', { href: '#', texto: '[ modo admin ]' });
@@ -1329,6 +1351,210 @@
     actualizarIndicador();
   }
 
+  /* ---------- Vista de Base de Datos (Solo Administrador) ---------- */
+  async function cargarBaseDatosAdmin() {
+    if (!adminKey) {
+      ir('');
+      return;
+    }
+    estado.adminDbCargando = true;
+    renderContenidoAdminDB();
+    try {
+      var res = await fetch('/api/admin/base-datos', { headers: headersAuth() });
+      var data = await res.json();
+      if (!res.ok) {
+        mostrarAviso($('vista-admin-db'), data.error || 'no se pudo cargar la base de datos.', true);
+        estado.adminDbData = null;
+      } else {
+        estado.adminDbData = data;
+      }
+    } catch (e) {
+      mostrarAviso($('vista-admin-db'), 'error de red al consultar la base de datos.', true);
+    } finally {
+      estado.adminDbCargando = false;
+      renderContenidoAdminDB();
+    }
+  }
+
+  function renderVistaAdminDB() {
+    if (!adminKey) {
+      ir('');
+      return;
+    }
+    if (!estado.adminDbData && !estado.adminDbCargando) {
+      cargarBaseDatosAdmin();
+      return;
+    }
+    renderContenidoAdminDB();
+  }
+
+  function renderContenidoAdminDB() {
+    var statsBox = $('admin-db-stats');
+    var cont = $('admin-db-contenido');
+    if (!statsBox || !cont) return;
+
+    $('tab-db-usuarios').className = 'tab-creacion' + (estado.adminDbTab === 'usuarios' ? ' activo' : '');
+    $('tab-db-tableros').className = 'tab-creacion' + (estado.adminDbTab === 'tableros' ? ' activo' : '');
+    $('tab-db-posts').className = 'tab-creacion' + (estado.adminDbTab === 'posts' ? ' activo' : '');
+
+    if (estado.adminDbCargando || !estado.adminDbData) {
+      statsBox.innerHTML = '';
+      cont.innerHTML = '<p class="vacio">cargando registros de la base de datos...</p>';
+      return;
+    }
+
+    var st = estado.adminDbData.stats || {};
+    statsBox.innerHTML = '';
+    [
+      { n: st.usuarios || 0, l: 'usuarios registrados' },
+      { n: st.tableros || 0, l: 'tableros creados' },
+      { n: st.posts || 0, l: 'publicaciones' },
+      { n: st.respuestas || 0, l: 'comentarios' },
+      { n: st.mensajes_privados || 0, l: 'mensajes privados' },
+      { n: st.solicitudes || 0, l: 'solicitudes mp' }
+    ].forEach(function (item) {
+      statsBox.appendChild(el('div', { clase: 'admin-stat-card' }, [
+        el('span', { clase: 'admin-stat-num', texto: String(item.n) }),
+        el('span', { clase: 'admin-stat-lbl', texto: item.l })
+      ]));
+    });
+
+    var q = (estado.adminDbFiltro || '').toLowerCase();
+    cont.innerHTML = '';
+
+    if (estado.adminDbTab === 'usuarios') {
+      var usuarios = (estado.adminDbData.usuarios || []).filter(function (u) {
+        if (!q) return true;
+        var blob = [u.id, u.username, u.email || '', u.user_id, u.bio || ''].join(' ').toLowerCase();
+        return blob.indexOf(q) >= 0;
+      });
+
+      if (!usuarios.length) {
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay usuarios que coincidan con el filtro.' }));
+        return;
+      }
+
+      usuarios.forEach(function (u) {
+        var card = el('div', { clase: 'admin-usuario-card' });
+
+        var av = u.avatar
+          ? el('img', { src: u.avatar, alt: u.username, clase: 'sesion-avatar' })
+          : el('span', { clase: 'sesion-avatar-fallback', texto: u.username.slice(0, 1).toUpperCase() });
+
+        var cab = el('div', { clase: 'admin-usuario-cab' }, [
+          av,
+          el('div', { clase: 'admin-usuario-titulos' }, [
+            el('div', {}, [
+              el('a', {
+                href: '#perfil-' + encodeURIComponent(u.username),
+                clase: 'admin-usuario-nombre',
+                texto: '@' + u.username
+              }),
+              el('span', { clase: 'post-meta', texto: ' · db #' + u.id + ' · id público #' + u.user_id })
+            ]),
+            el('div', {
+              clase: 'admin-usuario-email',
+              texto: 'correo: ' + (u.email || '(sin correo registrado)')
+            })
+          ])
+        ]);
+        card.appendChild(cab);
+
+        var grid = el('div', { clase: 'admin-usuario-grid' }, [
+          el('div', { texto: 'registro: ' + formatoFechaCompleta(u.creado_en) }),
+          el('div', { texto: 'solicitudes mp: ' + (u.ocultar_mp ? 'ocultas' : 'activas') }),
+          el('div', { texto: 'actividad: ' + u.total_posts + ' posts · ' + u.total_tableros + ' tableros · ' + u.total_respuestas + ' respuestas' }),
+          el('div', { texto: 'mensajes privados enviados: ' + u.total_mps })
+        ]);
+        card.appendChild(grid);
+
+        if (u.bio) {
+          card.appendChild(el('p', { clase: 'admin-usuario-bio', texto: 'bio: ' + u.bio }));
+        }
+
+        var acciones = [
+          el('a', { href: '#perfil-' + encodeURIComponent(u.username), texto: '[ ver perfil ]' })
+        ];
+        if (u.banner) {
+          var verBn = el('a', { href: '#', texto: '[ ver banner ]' });
+          verBn.addEventListener('click', function (e) {
+            e.preventDefault();
+            abrirLightbox(u.banner);
+          });
+          acciones.push(verBn);
+        }
+
+        var btnDelUser = el('a', { href: '#', clase: 'btn-borrar', texto: '[ eliminar cuenta ]' });
+        btnDelUser.addEventListener('click', async function (e) {
+          e.preventDefault();
+          if (btnDelUser.dataset.confirmado !== '1') {
+            btnDelUser.dataset.confirmado = '1';
+            btnDelUser.textContent = '[ ¿confirmar eliminación de @' + u.username + '? ]';
+            setTimeout(function () {
+              if (btnDelUser.parentNode) {
+                btnDelUser.dataset.confirmado = '';
+                btnDelUser.textContent = '[ eliminar cuenta ]';
+              }
+            }, 4000);
+            return;
+          }
+          var delRes = await fetch('/api/admin/usuarios/' + u.id, {
+            method: 'DELETE',
+            headers: headersAuth()
+          });
+          if (delRes.ok) {
+            mostrarAviso($('vista-admin-db'), 'cuenta @' + u.username + ' eliminada.', false);
+            cargarBaseDatosAdmin();
+            cargarDatosDesdeServidor(true);
+          } else {
+            mostrarAviso($('vista-admin-db'), 'no se pudo eliminar la cuenta.', true);
+          }
+        });
+        acciones.push(btnDelUser);
+
+        card.appendChild(el('p', { clase: 'post-pie-acciones' }, acciones));
+        cont.appendChild(card);
+      });
+    } else if (estado.adminDbTab === 'tableros') {
+      var tabs = (estado.adminDbData.tableros || []).filter(function (t) {
+        if (!q) return true;
+        return [t.no, t.titulo, t.descripcion, t.nombre, t.autor_username || '', t.autor_id].join(' ').toLowerCase().indexOf(q) >= 0;
+      });
+      if (!tabs.length) {
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay tableros con ese filtro.' }));
+        return;
+      }
+      tabs.forEach(function (t) {
+        cont.appendChild(el('div', { clase: 'tablero-resultado' }, [
+          el('a', { href: '#tablero-' + t.no, texto: '#' + t.no + ' · ' + t.titulo }),
+          el('span', {
+            clase: 'post-meta',
+            texto: ' · por ' + (t.autor_username ? '@' + t.autor_username : t.nombre) + ' (#' + t.autor_id + ') · ' + formatoFechaCompleta(t.fecha)
+          }),
+          el('p', { clase: 'contenido', texto: t.descripcion })
+        ]));
+      });
+    } else {
+      var posts = (estado.adminDbData.posts || []).filter(function (p) {
+        if (!q) return true;
+        return [p.no, p.titulo, p.nombre, p.autor_username || '', p.autor_id].join(' ').toLowerCase().indexOf(q) >= 0;
+      });
+      if (!posts.length) {
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay posts con ese filtro.' }));
+        return;
+      }
+      posts.forEach(function (p) {
+        cont.appendChild(el('div', { clase: 'tablero-resultado' }, [
+          el('a', { href: '#hilo-' + p.no, texto: 'no.' + p.no + ' · ' + p.titulo }),
+          el('span', {
+            clase: 'post-meta',
+            texto: ' · por ' + (p.autor_username ? '@' + p.autor_username : p.nombre) + ' (#' + p.autor_id + ') · ' + formatoFechaCompleta(p.fecha)
+          })
+        ]));
+      });
+    }
+  }
+
   /* ---------- Vistas previas de imágenes en formularios ---------- */
   function configurarPreviewArchivo(prefijo, inputEl, boxEl, imgEl, quitarBtn, contenedorAviso) {
     if (!inputEl || !boxEl || !imgEl) return;
@@ -1460,7 +1686,41 @@
     });
   }
 
+  if ($('volver-desde-admin-db')) {
+    $('volver-desde-admin-db').addEventListener('click', function (e) {
+      e.preventDefault();
+      ir('');
+    });
+  }
+
+  if ($('tab-db-usuarios')) {
+    $('tab-db-usuarios').addEventListener('click', function () {
+      estado.adminDbTab = 'usuarios';
+      renderContenidoAdminDB();
+    });
+  }
+  if ($('tab-db-tableros')) {
+    $('tab-db-tableros').addEventListener('click', function () {
+      estado.adminDbTab = 'tableros';
+      renderContenidoAdminDB();
+    });
+  }
+  if ($('tab-db-posts')) {
+    $('tab-db-posts').addEventListener('click', function () {
+      estado.adminDbTab = 'posts';
+      renderContenidoAdminDB();
+    });
+  }
+  if ($('admin-db-buscar')) {
+    $('admin-db-buscar').addEventListener('input', function () {
+      estado.adminDbFiltro = $('admin-db-buscar').value.trim();
+      renderContenidoAdminDB();
+    });
+  }
+
   // Pestañas y envío de Login / Registro
+  var timerReenvioCodigo = null;
+
   function cambiarTabAuth(modo) {
     var esReg = modo === 'registro';
     $('auth-modo').value = modo;
@@ -1468,6 +1728,15 @@
     $('tab-auth-login').setAttribute('aria-selected', String(!esReg));
     $('tab-auth-registro').className = 'tab-creacion' + (esReg ? ' activo' : '');
     $('tab-auth-registro').setAttribute('aria-selected', String(esReg));
+
+    $('campo-auth-email').hidden = !esReg;
+    $('campo-auth-codigo').hidden = !esReg;
+    $('campo-auth-password-confirm').hidden = !esReg;
+
+    $('auth-email').required = esReg;
+    $('auth-codigo').required = esReg;
+    $('auth-password-confirm').required = esReg;
+
     $('auth-password').setAttribute('autocomplete', esReg ? 'new-password' : 'current-password');
     $('btn-auth-submit').textContent = esReg ? 'crear cuenta y entrar' : 'entrar a mi cuenta';
   }
@@ -1484,6 +1753,58 @@
     });
   }
 
+  if ($('btn-enviar-codigo')) {
+    $('btn-enviar-codigo').addEventListener('click', async function () {
+      var email = $('auth-email').value.trim();
+      if (!email) {
+        mostrarAviso($('vista-acceso'), 'escribe primero tu correo electrónico.', true);
+        $('auth-email').focus();
+        return;
+      }
+
+      var btn = $('btn-enviar-codigo');
+      btn.disabled = true;
+      btn.textContent = 'enviando...';
+
+      try {
+        var res = await fetch('/api/auth/enviar-codigo', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: email })
+        });
+        var data = await res.json();
+        if (!res.ok) {
+          mostrarAviso($('vista-acceso'), data.error || 'no se pudo enviar el código.', true);
+          btn.disabled = false;
+          btn.textContent = 'enviar código';
+          return;
+        }
+
+        mostrarAviso($('vista-acceso'), data.mensaje || 'código enviado a tu correo.', false);
+        $('auth-codigo').focus();
+
+        var segs = 45;
+        if (timerReenvioCodigo) clearInterval(timerReenvioCodigo);
+        btn.textContent = 'reenviar (' + segs + 's)';
+        timerReenvioCodigo = setInterval(function () {
+          segs--;
+          if (segs <= 0) {
+            clearInterval(timerReenvioCodigo);
+            timerReenvioCodigo = null;
+            btn.disabled = false;
+            btn.textContent = 'enviar código';
+          } else {
+            btn.textContent = 'reenviar (' + segs + 's)';
+          }
+        }, 1000);
+      } catch (err) {
+        mostrarAviso($('vista-acceso'), 'error de red al enviar el código.', true);
+        btn.disabled = false;
+        btn.textContent = 'enviar código';
+      }
+    });
+  }
+
   if ($('form-auth')) {
     $('form-auth').addEventListener('submit', async function (e) {
       e.preventDefault();
@@ -1491,6 +1812,23 @@
       var username = $('auth-username').value.trim();
       var password = $('auth-password').value;
       if (!username || !password) return;
+
+      var payload = { username: username, password: password };
+
+      if (modo === 'registro') {
+        var email = $('auth-email').value.trim();
+        var codigo = $('auth-codigo').value.trim();
+        var passwordConfirm = $('auth-password-confirm').value;
+
+        if (password !== passwordConfirm) {
+          mostrarAviso($('vista-acceso'), 'las contraseñas no coinciden.', true);
+          $('auth-password-confirm').focus();
+          return;
+        }
+        payload.email = email;
+        payload.codigo = codigo;
+        payload.passwordConfirm = passwordConfirm;
+      }
 
       var btn = $('btn-auth-submit');
       btn.disabled = true;
@@ -1501,7 +1839,7 @@
         var res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username: username, password: password })
+          body: JSON.stringify(payload)
         });
         var data = await res.json();
         if (!res.ok) {
@@ -1513,6 +1851,7 @@
         localStorage.setItem('daithona_session_token', sessionToken);
         estado.cuenta = data.cuenta;
         $('form-auth').reset();
+        cambiarTabAuth('login');
         cerrarChatMP();
         await cargarDatosDesdeServidor(false);
         ir('perfil-' + encodeURIComponent(data.cuenta.username));
@@ -1520,7 +1859,7 @@
         mostrarAviso($('vista-acceso'), 'error de red al autenticar.', true);
       } finally {
         btn.disabled = false;
-        btn.textContent = modo === 'registro' ? 'crear cuenta y entrar' : 'entrar a mi cuenta';
+        btn.textContent = $('auth-modo').value === 'registro' ? 'crear cuenta y entrar' : 'entrar a mi cuenta';
       }
     });
   }
@@ -1697,6 +2036,7 @@
         sessionStorage.setItem('daithona_admin_key', clave);
         $('form-admin').hidden = true;
         $('admin-pass').value = '';
+        estado.adminDbData = null;
         render();
       } else {
         mostrarAviso($('panel-usuario'), data.error || 'clave incorrecta.', true);
