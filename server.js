@@ -200,6 +200,16 @@ async function inicializarBD() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS bitacora_entregas (
+      no INTEGER PRIMARY KEY,
+      post_no INTEGER NOT NULL REFERENCES posts(no) ON DELETE CASCADE,
+      contenido TEXT NOT NULL,
+      imagen TEXT,
+      fecha TEXT NOT NULL
+    )
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS usuarios_privacidad (
       user_id TEXT PRIMARY KEY,
       ocultar_mp BOOLEAN NOT NULL DEFAULT FALSE,
@@ -236,6 +246,8 @@ async function inicializarBD() {
   await pool.query(`ALTER TABLE usuarios_privacidad ADD COLUMN IF NOT EXISTS cuenta_privada BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`ALTER TABLE tableros ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS autor_username TEXT`);
+  await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'post'`);
+  await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS permite_comentarios BOOLEAN NOT NULL DEFAULT TRUE`);
   await pool.query(`ALTER TABLE respuestas ADD COLUMN IF NOT EXISTS autor_username TEXT`);
 
   if (ADMIN_EMAIL) {
@@ -256,6 +268,7 @@ async function inicializarBD() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_posts_tablero ON posts (tablero)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_posts_username ON posts (LOWER(autor_username))`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_respuestas_post_no ON respuestas (post_no, no ASC)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_bitacora_entregas_post_no ON bitacora_entregas (post_no, no ASC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_mp_participantes ON mensajes_privados (de_id, para_id, id DESC)`);
 
   console.log('Base de datos PostgreSQL (Neon) verificada sin pérdida de datos.');
@@ -993,14 +1006,14 @@ app.get('/api/datos', async (req, res) => {
     const actor = await resolverActor(req);
     const miId = actor ? actor.userId : null;
     const soyAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
-
-    const [privRes, amigosSet, usersRes, tabRes, postRes, respRes] = await Promise.all([
+    const [privRes, amigosSet, usersRes, tabRes, postRes, respRes, entRes] = await Promise.all([
       pool.query('SELECT user_id, ocultar_mp, cuenta_privada FROM usuarios_privacidad'),
       obtenerSetAmigos(miId),
       pool.query('SELECT username_lower, avatar FROM usuarios_registrados'),
       pool.query('SELECT no, titulo, descripcion, nombre, autor_id, autor_username, thumb, fecha FROM tableros ORDER BY no DESC'),
-      pool.query('SELECT no, tablero, titulo, contenido, nombre, autor_id, autor_username, thumb, fecha, bump FROM posts ORDER BY bump DESC'),
-      pool.query('SELECT no, post_no, nombre, autor_id, autor_username, contenido, imagen, fecha, padre FROM respuestas ORDER BY no ASC')
+      pool.query('SELECT no, tablero, tipo, permite_comentarios, titulo, contenido, nombre, autor_id, autor_username, thumb, fecha, bump FROM posts ORDER BY bump DESC'),
+      pool.query('SELECT no, post_no, nombre, autor_id, autor_username, contenido, imagen, fecha, padre FROM respuestas ORDER BY no ASC'),
+      pool.query('SELECT no, post_no, contenido, imagen, fecha FROM bitacora_entregas ORDER BY no ASC')
     ]);
 
     const ocultarMap = {};
@@ -1025,6 +1038,18 @@ app.get('/api/datos', async (req, res) => {
     const postsVisiblesSet = new Set();
     postRes.rows.forEach((p) => {
       if (puedeVerDe(p.autor_id)) postsVisiblesSet.add(p.no);
+    });
+
+    const mapaEntregas = {};
+    entRes.rows.forEach((e) => {
+      if (!postsVisiblesSet.has(e.post_no)) return;
+      if (!mapaEntregas[e.post_no]) mapaEntregas[e.post_no] = [];
+      mapaEntregas[e.post_no].push({
+        no: e.no,
+        contenido: e.contenido,
+        imagen: e.imagen,
+        fecha: e.fecha
+      });
     });
 
     const mapaRespuestas = {};
@@ -1079,6 +1104,8 @@ app.get('/api/datos', async (req, res) => {
         return {
           no: p.no,
           tablero: p.tablero,
+          tipo: p.tipo || 'post',
+          permite_comentarios: p.permite_comentarios !== false,
           titulo: p.titulo,
           contenido: p.contenido,
           nombre: uname || p.nombre,
@@ -1090,108 +1117,28 @@ app.get('/api/datos', async (req, res) => {
           thumb: p.thumb,
           fecha: p.fecha,
           bump: p.bump,
+          entregas: mapaEntregas[p.no] || [],
           respuestas: mapaRespuestas[p.no] || []
         };
       });
 
     res.json({ tableros: tablerosSeguros, posts: postsCompletos });
-  } catch (err) {
-    console.error('Error al cargar /api/datos:', err);
-    res.status(500).json({ error: 'Error al cargar los datos del foro.' });
-  }
-});
-
-// Crear tablero
-app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (req, res) => {
-  try {
-    const actor = await resolverActor(req);
-    if (!actor) return res.status(401).json({ error: 'Token de usuario inválido.' });
-
-    const titulo = (req.body.titulo || '').trim().slice(0, 100);
-    const descripcion = (req.body.contenido || '').trim().slice(0, 2000);
-    const nombre = actor.esCuenta
-      ? actor.username
-      : ((req.body.nombre || '').trim().slice(0, 30) || 'anónimo');
-
-    if (!titulo || !descripcion) {
-      return res.status(400).json({ error: 'El título y la descripción son obligatorios.' });
-    }
-
-    const existente = await pool.query(
-      'SELECT no FROM tableros WHERE LOWER(TRIM(titulo)) = LOWER(TRIM($1))',
-      [titulo]
-    );
-    if (existente.rows.length > 0) {
-      return res.status(409).json({ error: 'Ya existe un tablero con ese nombre.' });
-    }
-
-    const imgCheck = archivoADataUrlSegura(req.file);
-    if (imgCheck.error) return res.status(400).json({ error: imgCheck.error });
-
-    const no = await obtenerSiguienteNo();
-    const fecha = new Date().toISOString();
-
-    await pool.query(
-      'INSERT INTO tableros (no, titulo, descripcion, nombre, autor_id, autor_token, autor_username, thumb, fecha) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
-      [no, titulo, descripcion, nombre, actor.userId, actor.authToken, actor.username, imgCheck.dataUrl, fecha]
-    );
-
-    res.status(201).json({
-      no,
-      titulo,
-      descripcion,
-      nombre,
-      autor_username: actor.username,
-      autor_avatar: actor.avatar,
-      es_mio: true,
-      es_amigo: false,
-      permite_mp: false,
-      thumb: imgCheck.dataUrl,
-      fecha
-    });
-  } catch (err) {
-    console.error('Error al crear tablero:', err);
-    res.status(500).json({ error: 'No se pudo crear el tablero.' });
-  }
-});
-
-// Borrar tablero
-app.delete('/api/tableros/:no', async (req, res) => {
-  try {
-    const no = parseInt(req.params.no, 10);
-    if (!no) return res.status(400).json({ error: 'Número de tablero inválido.' });
-
-    const actor = await resolverActor(req);
-    const tabRes = await pool.query('SELECT autor_token, autor_id FROM tableros WHERE no = $1', [no]);
-    const tablero = tabRes.rows[0];
-    if (!tablero) return res.status(404).json({ error: 'El tablero no existe.' });
-
-    const esAutor = actor && (tablero.autor_token === actor.authToken || tablero.autor_id === actor.userId);
-    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
-    if (!esAutor && !esAdmin) {
-      return res.status(403).json({ error: 'No tienes permiso para borrar este tablero.' });
-    }
-
-    await pool.query('DELETE FROM tableros WHERE no = $1', [no]);
-    res.json({ ok: true });
-  } catch (err) {
-    console.error('Error al borrar tablero:', err);
-    res.status(500).json({ error: 'Error al borrar el tablero.' });
-  }
-});
-
-// Crear publicación
+// Crear publicación o bitácora
 app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req, res) => {
   try {
     const actor = await resolverActor(req);
     if (!actor) return res.status(401).json({ error: 'Token de usuario inválido.' });
 
+    const tipo = req.body.tipo === 'bitacora' ? 'bitacora' : 'post';
+    const permiteComentarios = tipo === 'bitacora'
+      ? req.body.permite_comentarios === '1'
+      : true;
     const titulo = (req.body.titulo || '').trim().slice(0, 100);
     const contenido = (req.body.contenido || '').trim().slice(0, 5000);
     const nombre = actor.esCuenta
       ? actor.username
       : ((req.body.nombre || '').trim().slice(0, 30) || 'anónimo');
-    const tablero = req.body.tablero ? parseInt(req.body.tablero, 10) : null;
+    const tablero = (tipo === 'post' && req.body.tablero) ? parseInt(req.body.tablero, 10) : null;
 
     if (!titulo || !contenido) {
       return res.status(400).json({ error: 'El título y el contenido son obligatorios.' });
@@ -1209,13 +1156,15 @@ app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req
     const fecha = new Date().toISOString();
 
     await pool.query(
-      'INSERT INTO posts (no, tablero, titulo, contenido, nombre, autor_id, autor_token, autor_username, thumb, fecha, bump) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)',
-      [no, tablero, titulo, contenido, nombre, actor.userId, actor.authToken, actor.username, imgCheck.dataUrl, fecha, fecha]
+      'INSERT INTO posts (no, tablero, tipo, permite_comentarios, titulo, contenido, nombre, autor_id, autor_token, autor_username, thumb, fecha, bump) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)',
+      [no, tablero, tipo, permiteComentarios, titulo, contenido, nombre, actor.userId, actor.authToken, actor.username, imgCheck.dataUrl, fecha, fecha]
     );
 
     res.status(201).json({
       no,
       tablero,
+      tipo,
+      permite_comentarios: permiteComentarios,
       titulo,
       contenido,
       nombre,
@@ -1227,11 +1176,123 @@ app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req
       thumb: imgCheck.dataUrl,
       fecha,
       bump: fecha,
+      entregas: [],
       respuestas: []
     });
   } catch (err) {
-    console.error('Error al crear post:', err);
-    res.status(500).json({ error: 'No se pudo publicar el post.' });
+    console.error('Error al crear post/bitácora:', err);
+    res.status(500).json({ error: 'No se pudo publicar.' });
+  }
+});
+
+// Agregar nueva entrega/continuación a una bitácora (solo el autor)
+app.post('/api/bitacoras/:no/entregas', limitadorPublicar, upload.single('imagen'), async (req, res) => {
+  try {
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token de usuario inválido.' });
+
+    const postNo = parseInt(req.params.no, 10);
+    if (!postNo) return res.status(400).json({ error: 'Bitácora no válida.' });
+
+    const contenido = (req.body.contenido || '').trim().slice(0, 5000);
+    const imgCheck = archivoADataUrlSegura(req.file);
+    if (imgCheck.error) return res.status(400).json({ error: imgCheck.error });
+
+    if (!contenido && !imgCheck.dataUrl) {
+      return res.status(400).json({ error: 'Escribe texto o adjunta una imagen para continuar la bitácora.' });
+    }
+
+    const postRes = await pool.query(
+      'SELECT no, tipo, autor_id, autor_token FROM posts WHERE no = $1',
+      [postNo]
+    );
+    const post = postRes.rows[0];
+    if (!post || post.tipo !== 'bitacora') {
+      return res.status(404).json({ error: 'La bitácora no existe.' });
+    }
+
+    const esAutor = post.autor_token === actor.authToken || post.autor_id === actor.userId;
+    if (!esAutor) {
+      return res.status(403).json({ error: 'Solo el autor original puede agregar continuaciones a esta bitácora.' });
+    }
+
+    const no = await obtenerSiguienteNo();
+    const fecha = new Date().toISOString();
+
+    await pool.query(
+      'INSERT INTO bitacora_entregas (no, post_no, contenido, imagen, fecha) VALUES ($1, $2, $3, $4, $5)',
+      [no, postNo, contenido, imgCheck.dataUrl, fecha]
+    );
+    await pool.query('UPDATE posts SET bump = $1 WHERE no = $2', [fecha, postNo]);
+
+    res.status(201).json({
+      no,
+      contenido,
+      imagen: imgCheck.dataUrl,
+      fecha
+    });
+  } catch (err) {
+    console.error('Error al agregar entrega de bitácora:', err);
+    res.status(500).json({ error: 'No se pudo agregar la continuación.' });
+  }
+});
+
+// Borrar entrega de bitácora
+app.delete('/api/bitacoras/entregas/:no', async (req, res) => {
+  try {
+    const no = parseInt(req.params.no, 10);
+    if (!no) return res.status(400).json({ error: 'Número de entrega inválido.' });
+
+    const actor = await resolverActor(req);
+    const entRes = await pool.query(
+      `SELECT e.no, p.autor_token, p.autor_id
+       FROM bitacora_entregas e
+       JOIN posts p ON p.no = e.post_no
+       WHERE e.no = $1`,
+      [no]
+    );
+    const ent = entRes.rows[0];
+    if (!ent) return res.status(404).json({ error: 'La entrega no existe.' });
+
+    const esAutor = actor && (ent.autor_token === actor.authToken || ent.autor_id === actor.userId);
+    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
+    if (!esAutor && !esAdmin) {
+      return res.status(403).json({ error: 'No tienes permiso para borrar esta entrega.' });
+    }
+
+    await pool.query('DELETE FROM bitacora_entregas WHERE no = $1', [no]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error al borrar entrega de bitácora:', err);
+    res.status(500).json({ error: 'Error al borrar la entrega.' });
+  }
+});
+
+// Activar o desactivar comentarios en una bitácora (solo autor o admin)
+app.post('/api/bitacoras/:no/comentarios', async (req, res) => {
+  try {
+    const no = parseInt(req.params.no, 10);
+    if (!no) return res.status(400).json({ error: 'Bitácora no válida.' });
+
+    const actor = await resolverActor(req);
+    const postRes = await pool.query('SELECT tipo, autor_token, autor_id FROM posts WHERE no = $1', [no]);
+    const post = postRes.rows[0];
+    if (!post || post.tipo !== 'bitacora') {
+      return res.status(404).json({ error: 'La bitácora no existe.' });
+    }
+
+    const esAutor = actor && (post.autor_token === actor.authToken || post.autor_id === actor.userId);
+    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
+    if (!esAutor && !esAdmin) {
+      return res.status(403).json({ error: 'No tienes permiso para cambiar esta opción.' });
+    }
+
+    const permitir = Boolean(req.body.permitir);
+    await pool.query('UPDATE posts SET permite_comentarios = $1 WHERE no = $2', [permitir, no]);
+    res.json({ ok: true, permite_comentarios: permitir });
+  } catch (err) {
+    console.error('Error al cambiar permisos de comentarios:', err);
+    res.status(500).json({ error: 'No se pudo actualizar la configuración.' });
   }
 });
 
@@ -1279,8 +1340,11 @@ app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen')
       return res.status(400).json({ error: 'El comentario no puede estar vacío.' });
     }
 
-    const post = await pool.query('SELECT no FROM posts WHERE no = $1', [postNo]);
+    const post = await pool.query('SELECT no, tipo, permite_comentarios FROM posts WHERE no = $1', [postNo]);
     if (post.rows.length === 0) return res.status(404).json({ error: 'El hilo no existe.' });
+    if (post.rows[0].tipo === 'bitacora' && post.rows[0].permite_comentarios === false) {
+      return res.status(403).json({ error: 'El autor desactivó los comentarios en esta bitácora.' });
+    }
 
     if (padre) {
       const respPadre = await pool.query(
