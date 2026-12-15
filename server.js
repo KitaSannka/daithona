@@ -1,9 +1,9 @@
 /* =====================================================
-   DAITHONA - server.js (v2.4 Completo)
+   DAITHONA - server.js (v2.5 Completo)
    Backend permanente con PostgreSQL (Neon), cuentas
-   permanentes verificadas por correo (Brevo o Resend),
-   rol admin seguro vinculado a cuenta, perfiles públicos,
-   privacidad, moderación y mensajes privados (MP).
+   verificadas por correo (Brevo o Resend), sistema de
+   amigos, buscador de usuarios, privacidad de cuenta
+   (publicaciones solo para amigos) y chats.
    ===================================================== */
 
 const express = require('express');
@@ -19,7 +19,7 @@ const PORT = process.env.PORT || 3000;
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || '').trim().toLowerCase();
 
-// Proveedores de correo (Brevo permite enviar a todos usando tu Gmail; Resend requiere dominio propio)
+// Proveedores de correo (Brevo o Resend)
 const BREVO_API_KEY = (process.env.BREVO_API_KEY || '').trim();
 const BREVO_FROM_EMAIL = (process.env.BREVO_FROM_EMAIL || ADMIN_EMAIL || '').trim();
 const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
@@ -202,7 +202,8 @@ async function inicializarBD() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS usuarios_privacidad (
       user_id TEXT PRIMARY KEY,
-      ocultar_mp BOOLEAN NOT NULL DEFAULT FALSE
+      ocultar_mp BOOLEAN NOT NULL DEFAULT FALSE,
+      cuenta_privada BOOLEAN NOT NULL DEFAULT FALSE
     )
   `);
 
@@ -232,6 +233,7 @@ async function inicializarBD() {
   await pool.query(`ALTER TABLE mensajes_privados ADD COLUMN IF NOT EXISTS imagen TEXT`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS email TEXT`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS es_admin BOOLEAN NOT NULL DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE usuarios_privacidad ADD COLUMN IF NOT EXISTS cuenta_privada BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`ALTER TABLE tableros ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE respuestas ADD COLUMN IF NOT EXISTS autor_username TEXT`);
@@ -298,7 +300,6 @@ async function enviarCorreoVerificacion(emailDestino, codigo) {
   const asunto = `Código de verificación de Daithona: ${codigo}`;
   const texto = `Hola,\n\nTu código de verificación para crear tu cuenta en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`;
 
-  // 1. Si Brevo está configurado (permite enviar a TODOS usando tu Gmail sin dominio propio)
   if (BREVO_API_KEY) {
     if (!esEmailValido(BREVO_FROM_EMAIL)) {
       return {
@@ -327,11 +328,7 @@ async function enviarCorreoVerificacion(emailDestino, codigo) {
       const detalle = await respBrevo.text().catch(() => '');
       console.error('Error al enviar correo con Brevo:', respBrevo.status, detalle);
       if (respBrevo.status === 401) {
-        return {
-          ok: false,
-          sinConfigurar: false,
-          mensajeError: 'La clave BREVO_API_KEY en Render es inválida.'
-        };
+        return { ok: false, sinConfigurar: false, mensajeError: 'La clave BREVO_API_KEY en Render es inválida.' };
       }
       return {
         ok: false,
@@ -343,7 +340,6 @@ async function enviarCorreoVerificacion(emailDestino, codigo) {
     return { ok: true };
   }
 
-  // 2. Si Resend está configurado
   if (RESEND_API_KEY) {
     const respuesta = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -362,28 +358,17 @@ async function enviarCorreoVerificacion(emailDestino, codigo) {
     if (!respuesta.ok) {
       const detalle = await respuesta.text().catch(() => '');
       console.error('Error al enviar correo con Resend:', respuesta.status, detalle);
-
       if (respuesta.status === 401) {
-        return {
-          ok: false,
-          sinConfigurar: false,
-          mensajeError: 'La clave RESEND_API_KEY en Render es inválida o fue revocada.'
-        };
+        return { ok: false, sinConfigurar: false, mensajeError: 'La clave RESEND_API_KEY en Render es inválida.' };
       }
-
       if (respuesta.status === 403 && (detalle.includes('testing emails') || detalle.includes('verify a domain'))) {
         return {
           ok: false,
           sinConfigurar: false,
-          mensajeError: 'Modo prueba de Resend: con onboarding@resend.dev solo puedes enviar códigos al mismo correo de tu cuenta Resend. Para enviar a todos, configura Brevo (gratis con Gmail) o verifica un dominio propio en Resend.'
+          mensajeError: 'Modo prueba de Resend: configura Brevo en Render o verifica un dominio propio en Resend.'
         };
       }
-
-      return {
-        ok: false,
-        sinConfigurar: false,
-        mensajeError: 'Resend no pudo enviar el correo. Revisa los logs en Render o verifica tu dominio.'
-      };
+      return { ok: false, sinConfigurar: false, mensajeError: 'Resend no pudo enviar el correo.' };
     }
 
     return { ok: true };
@@ -446,6 +431,21 @@ async function resolverActor(req) {
   };
 }
 
+// Helper: obtiene el conjunto de user_id que son amigos (solicitud aceptada) de miId
+async function obtenerSetAmigos(miId) {
+  const set = new Set();
+  if (!miId) return set;
+  const res = await pool.query(
+    `SELECT de_id, para_id FROM solicitudes
+     WHERE (de_id = $1 OR para_id = $1) AND estado = 'aceptada'`,
+    [miId]
+  );
+  res.rows.forEach((r) => {
+    set.add(r.de_id === miId ? r.para_id : r.de_id);
+  });
+  return set;
+}
+
 // 5. Middlewares de seguridad, JSON y archivos estáticos
 app.disable('x-powered-by');
 app.use((_req, res, next) => {
@@ -459,7 +459,7 @@ app.use(express.json({ limit: '50kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.static(__dirname));
 
-// 6. Rutas de Administrador (vinculadas exclusivamente a cuenta verificada), Cuentas, Perfiles y Privacidad
+// 6. Rutas de Administrador, Cuentas, Perfiles, Buscador de Usuarios y Privacidad
 app.get('/api/admin/base-datos', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -480,6 +480,7 @@ app.get('/api/admin/base-datos', async (req, res) => {
           u.bio,
           u.creado_en,
           COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
+          COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada,
           (SELECT COUNT(*)::int FROM posts po WHERE LOWER(po.autor_username) = u.username_lower) AS total_posts,
           (SELECT COUNT(*)::int FROM tableros ta WHERE LOWER(ta.autor_username) = u.username_lower) AS total_tableros,
           (SELECT COUNT(*)::int FROM respuestas re WHERE LOWER(re.autor_username) = u.username_lower) AS total_respuestas,
@@ -554,6 +555,73 @@ app.delete('/api/admin/usuarios/:id', async (req, res) => {
   }
 });
 
+// Buscador de usuarios registrados para agregar amigos
+app.get('/api/usuarios/buscar', async (req, res) => {
+  try {
+    const actor = await resolverActor(req);
+    const miId = actor ? actor.userId : null;
+    const q = String(req.query.q || '').trim().toLowerCase().replace(/^@+/, '');
+
+    let uRes;
+    if (q) {
+      uRes = await pool.query(
+        `SELECT u.username, u.user_id, u.avatar, u.bio,
+                COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
+                COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada
+         FROM usuarios_registrados u
+         LEFT JOIN usuarios_privacidad p ON p.user_id = u.user_id
+         WHERE u.username_lower LIKE $1 OR LOWER(u.bio) LIKE $1
+         ORDER BY u.username_lower ASC
+         LIMIT 30`,
+        ['%' + q + '%']
+      );
+    } else {
+      uRes = await pool.query(
+        `SELECT u.username, u.user_id, u.avatar, u.bio,
+                COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
+                COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada
+         FROM usuarios_registrados u
+         LEFT JOIN usuarios_privacidad p ON p.user_id = u.user_id
+         ORDER BY u.id DESC
+         LIMIT 20`
+      );
+    }
+
+    const relMap = new Map();
+    if (miId) {
+      const sRes = await pool.query(
+        `SELECT de_id, para_id, estado FROM solicitudes WHERE de_id = $1 OR para_id = $1`,
+        [miId]
+      );
+      sRes.rows.forEach((s) => {
+        const otroId = s.de_id === miId ? s.para_id : s.de_id;
+        if (s.estado === 'aceptada') relMap.set(otroId, 'amigo');
+        else if (s.de_id === miId) relMap.set(otroId, 'pendiente_enviada');
+        else relMap.set(otroId, 'pendiente_recibida');
+      });
+    }
+
+    const lista = uRes.rows
+      .filter((u) => !miId || u.user_id !== miId)
+      .map((u) => {
+        const estadoRelacion = relMap.get(u.user_id) || 'ninguna';
+        return {
+          username: u.username,
+          avatar: u.avatar,
+          bio: u.cuenta_privada && estadoRelacion !== 'amigo' ? '' : u.bio,
+          cuenta_privada: Boolean(u.cuenta_privada),
+          estado_relacion: estadoRelacion,
+          puede_agregar: !u.ocultar_mp && estadoRelacion === 'ninguna'
+        };
+      });
+
+    res.json({ usuarios: lista });
+  } catch (err) {
+    console.error('Error al buscar usuarios:', err);
+    res.status(500).json({ error: 'No se pudo buscar usuarios.' });
+  }
+});
+
 app.post('/api/auth/enviar-codigo', limitadorAuth, async (req, res) => {
   try {
     const email = String(req.body.email || '').trim();
@@ -619,29 +687,19 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
     const passwordConfirm = String(req.body.passwordConfirm || '');
 
     if (username.length < 1 || username.length > 18) {
-      return res.status(400).json({
-        error: 'El usuario debe tener entre 1 y 18 caracteres.'
-      });
+      return res.status(400).json({ error: 'El usuario debe tener entre 1 y 18 caracteres.' });
     }
     if (!esEmailValido(email)) {
-      return res.status(400).json({
-        error: 'Ingresa un correo electrónico válido.'
-      });
+      return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
     }
     if (!/^\d{6}$/.test(codigo)) {
-      return res.status(400).json({
-        error: 'Ingresa el código de verificación de 6 dígitos enviado a tu correo.'
-      });
+      return res.status(400).json({ error: 'Ingresa el código de verificación de 6 dígitos enviado a tu correo.' });
     }
     if (password.length < 1 || password.length > 18) {
-      return res.status(400).json({
-        error: 'La contraseña debe tener entre 1 y 18 caracteres.'
-      });
+      return res.status(400).json({ error: 'La contraseña debe tener entre 1 y 18 caracteres.' });
     }
     if (password !== passwordConfirm) {
-      return res.status(400).json({
-        error: 'Las contraseñas no coinciden.'
-      });
+      return res.status(400).json({ error: 'Las contraseñas no coinciden.' });
     }
 
     const emailLower = email.toLowerCase();
@@ -831,6 +889,7 @@ app.get('/api/perfiles/:username', async (req, res) => {
   try {
     const actor = await resolverActor(req);
     const miId = actor ? actor.userId : null;
+    const soyAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
     const uname = String(req.params.username || '').trim().toLowerCase();
 
     const uRes = await pool.query(
@@ -842,8 +901,9 @@ app.get('/api/perfiles/:username', async (req, res) => {
       return res.status(404).json({ error: 'El perfil solicitado no existe.' });
     }
 
-    const [privRes, tabsRes, postsRes, respCountRes] = await Promise.all([
-      pool.query('SELECT ocultar_mp FROM usuarios_privacidad WHERE user_id = $1', [perfil.user_id]),
+    const [privRes, amigosSet, tabsRes, postsRes, respCountRes] = await Promise.all([
+      pool.query('SELECT ocultar_mp, cuenta_privada FROM usuarios_privacidad WHERE user_id = $1', [perfil.user_id]),
+      obtenerSetAmigos(miId),
       pool.query(
         'SELECT no, titulo, descripcion, fecha FROM tableros WHERE LOWER(autor_username) = $1 ORDER BY no DESC',
         [uname]
@@ -863,25 +923,31 @@ app.get('/api/perfiles/:username', async (req, res) => {
     ]);
 
     const ocultarMp = privRes.rows[0] ? Boolean(privRes.rows[0].ocultar_mp) : false;
+    const cuentaPrivada = privRes.rows[0] ? Boolean(privRes.rows[0].cuenta_privada) : false;
     const esMio = Boolean(miId && perfil.user_id === miId);
+    const esAmigo = amigosSet.has(perfil.user_id);
+    const puedeVerContenido = esMio || soyAdmin || !cuentaPrivada || esAmigo;
 
     res.json({
       perfil: {
         username: perfil.username,
         avatar: perfil.avatar,
-        banner: perfil.banner,
-        bio: perfil.bio,
+        banner: puedeVerContenido ? perfil.banner : null,
+        bio: puedeVerContenido ? perfil.bio : '',
         creadoEn: perfil.creado_en,
         es_mio: esMio,
-        permite_mp: Boolean(!ocultarMp && !esMio),
+        es_amigo: esAmigo,
+        cuenta_privada: cuentaPrivada,
+        contenido_oculto: !puedeVerContenido,
+        permite_mp: Boolean(!ocultarMp && !esMio && !esAmigo),
         stats: {
-          tableros: tabsRes.rows.length,
-          posts: postsRes.rows.length,
-          respuestas: respCountRes.rows[0] ? respCountRes.rows[0].total : 0
+          tableros: puedeVerContenido ? tabsRes.rows.length : 0,
+          posts: puedeVerContenido ? postsRes.rows.length : 0,
+          respuestas: puedeVerContenido ? (respCountRes.rows[0] ? respCountRes.rows[0].total : 0) : 0
         }
       },
-      tableros: tabsRes.rows,
-      posts: postsRes.rows
+      tableros: puedeVerContenido ? tabsRes.rows : [],
+      posts: puedeVerContenido ? postsRes.rows : []
     });
   } catch (err) {
     console.error('Error al cargar perfil público:', err);
@@ -894,28 +960,43 @@ app.post('/api/usuario/privacidad', async (req, res) => {
     const actor = await resolverActor(req);
     if (!actor) return res.status(401).json({ error: 'Token de sesión inválido.' });
 
-    const ocultar = Boolean(req.body.ocultar);
-    await pool.query(
-      `INSERT INTO usuarios_privacidad (user_id, ocultar_mp)
-       VALUES ($1, $2)
-       ON CONFLICT (user_id) DO UPDATE SET ocultar_mp = $2`,
-      [actor.userId, ocultar]
+    const actualRes = await pool.query(
+      'SELECT ocultar_mp, cuenta_privada FROM usuarios_privacidad WHERE user_id = $1',
+      [actor.userId]
     );
-    res.json({ ok: true, ocultar_mp: ocultar });
+    const actual = actualRes.rows[0] || { ocultar_mp: false, cuenta_privada: false };
+
+    const ocultarSolicitudes = req.body.ocultarSolicitudes !== undefined
+      ? Boolean(req.body.ocultarSolicitudes)
+      : (req.body.ocultar !== undefined ? Boolean(req.body.ocultar) : Boolean(actual.ocultar_mp));
+
+    const cuentaPrivada = req.body.cuentaPrivada !== undefined
+      ? Boolean(req.body.cuentaPrivada)
+      : Boolean(actual.cuenta_privada);
+
+    await pool.query(
+      `INSERT INTO usuarios_privacidad (user_id, ocultar_mp, cuenta_privada)
+       VALUES ($1, $2, $3)
+       ON CONFLICT (user_id) DO UPDATE SET ocultar_mp = $2, cuenta_privada = $3`,
+      [actor.userId, ocultarSolicitudes, cuentaPrivada]
+    );
+    res.json({ ok: true, ocultar_solicitudes: ocultarSolicitudes, cuenta_privada: cuentaPrivada });
   } catch (err) {
     console.error('Error en privacidad:', err);
     res.status(500).json({ error: 'No se pudo actualizar la privacidad.' });
   }
 });
 
-// 7. Obtener datos públicos del foro
+// 7. Obtener datos públicos del foro (respetando cuentas privadas solo para amigos)
 app.get('/api/datos', async (req, res) => {
   try {
     const actor = await resolverActor(req);
     const miId = actor ? actor.userId : null;
+    const soyAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
 
-    const [privRes, usersRes, tabRes, postRes, respRes] = await Promise.all([
-      pool.query('SELECT user_id, ocultar_mp FROM usuarios_privacidad'),
+    const [privRes, amigosSet, usersRes, tabRes, postRes, respRes] = await Promise.all([
+      pool.query('SELECT user_id, ocultar_mp, cuenta_privada FROM usuarios_privacidad'),
+      obtenerSetAmigos(miId),
       pool.query('SELECT username_lower, avatar FROM usuarios_registrados'),
       pool.query('SELECT no, titulo, descripcion, nombre, autor_id, autor_username, thumb, fecha FROM tableros ORDER BY no DESC'),
       pool.query('SELECT no, tablero, titulo, contenido, nombre, autor_id, autor_username, thumb, fecha, bump FROM posts ORDER BY bump DESC'),
@@ -923,20 +1004,37 @@ app.get('/api/datos', async (req, res) => {
     ]);
 
     const ocultarMap = {};
+    const privadaMap = {};
     privRes.rows.forEach((u) => {
       if (u.ocultar_mp) ocultarMap[u.user_id] = true;
+      if (u.cuenta_privada) privadaMap[u.user_id] = true;
     });
+
+    function puedeVerDe(autorId) {
+      if (!privadaMap[autorId]) return true;
+      if (soyAdmin) return true;
+      if (miId && autorId === miId) return true;
+      return amigosSet.has(autorId);
+    }
 
     const avatarMap = {};
     usersRes.rows.forEach((u) => {
       if (u.avatar) avatarMap[u.username_lower] = u.avatar;
     });
 
+    const postsVisiblesSet = new Set();
+    postRes.rows.forEach((p) => {
+      if (puedeVerDe(p.autor_id)) postsVisiblesSet.add(p.no);
+    });
+
     const mapaRespuestas = {};
     respRes.rows.forEach((r) => {
+      if (!postsVisiblesSet.has(r.post_no)) return;
+      if (!puedeVerDe(r.autor_id)) return;
       if (!mapaRespuestas[r.post_no]) mapaRespuestas[r.post_no] = [];
       const esMio = Boolean(miId && r.autor_id === miId);
-      const permiteMp = Boolean(!ocultarMap[r.autor_id] && (!miId || r.autor_id !== miId));
+      const esAmigo = amigosSet.has(r.autor_id);
+      const permiteAmistad = Boolean(!ocultarMap[r.autor_id] && !esMio && !esAmigo);
       const uname = r.autor_username || null;
       mapaRespuestas[r.post_no].push({
         no: r.no,
@@ -944,7 +1042,8 @@ app.get('/api/datos', async (req, res) => {
         autor_username: uname,
         autor_avatar: uname ? (avatarMap[uname.toLowerCase()] || null) : null,
         es_mio: esMio,
-        permite_mp: permiteMp,
+        es_amigo: esAmigo,
+        permite_mp: permiteAmistad,
         contenido: r.contenido,
         imagen: r.imagen,
         fecha: r.fecha,
@@ -954,6 +1053,8 @@ app.get('/api/datos', async (req, res) => {
 
     const tablerosSeguros = tabRes.rows.map((t) => {
       const uname = t.autor_username || null;
+      const esMio = Boolean(miId && t.autor_id === miId);
+      const esAmigo = amigosSet.has(t.autor_id);
       return {
         no: t.no,
         titulo: t.titulo,
@@ -961,31 +1062,37 @@ app.get('/api/datos', async (req, res) => {
         nombre: uname || t.nombre,
         autor_username: uname,
         autor_avatar: uname ? (avatarMap[uname.toLowerCase()] || null) : null,
-        es_mio: Boolean(miId && t.autor_id === miId),
-        permite_mp: Boolean(!ocultarMap[t.autor_id] && (!miId || t.autor_id !== miId)),
+        es_mio: esMio,
+        es_amigo: esAmigo,
+        permite_mp: Boolean(!ocultarMap[t.autor_id] && !esMio && !esAmigo),
         thumb: t.thumb,
         fecha: t.fecha
       };
     });
 
-    const postsCompletos = postRes.rows.map((p) => {
-      const uname = p.autor_username || null;
-      return {
-        no: p.no,
-        tablero: p.tablero,
-        titulo: p.titulo,
-        contenido: p.contenido,
-        nombre: uname || p.nombre,
-        autor_username: uname,
-        autor_avatar: uname ? (avatarMap[uname.toLowerCase()] || null) : null,
-        es_mio: Boolean(miId && p.autor_id === miId),
-        permite_mp: Boolean(!ocultarMap[p.autor_id] && (!miId || p.autor_id !== miId)),
-        thumb: p.thumb,
-        fecha: p.fecha,
-        bump: p.bump,
-        respuestas: mapaRespuestas[p.no] || []
-      };
-    });
+    const postsCompletos = postRes.rows
+      .filter((p) => postsVisiblesSet.has(p.no))
+      .map((p) => {
+        const uname = p.autor_username || null;
+        const esMio = Boolean(miId && p.autor_id === miId);
+        const esAmigo = amigosSet.has(p.autor_id);
+        return {
+          no: p.no,
+          tablero: p.tablero,
+          titulo: p.titulo,
+          contenido: p.contenido,
+          nombre: uname || p.nombre,
+          autor_username: uname,
+          autor_avatar: uname ? (avatarMap[uname.toLowerCase()] || null) : null,
+          es_mio: esMio,
+          es_amigo: esAmigo,
+          permite_mp: Boolean(!ocultarMap[p.autor_id] && !esMio && !esAmigo),
+          thumb: p.thumb,
+          fecha: p.fecha,
+          bump: p.bump,
+          respuestas: mapaRespuestas[p.no] || []
+        };
+      });
 
     res.json({ tableros: tablerosSeguros, posts: postsCompletos });
   } catch (err) {
@@ -1037,6 +1144,7 @@ app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (
       autor_username: actor.username,
       autor_avatar: actor.avatar,
       es_mio: true,
+      es_amigo: false,
       permite_mp: false,
       thumb: imgCheck.dataUrl,
       fecha
@@ -1114,6 +1222,7 @@ app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req
       autor_username: actor.username,
       autor_avatar: actor.avatar,
       es_mio: true,
+      es_amigo: false,
       permite_mp: false,
       thumb: imgCheck.dataUrl,
       fecha,
@@ -1200,6 +1309,7 @@ app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen')
       autor_username: actor.username,
       autor_avatar: actor.avatar,
       es_mio: true,
+      es_amigo: false,
       permite_mp: false,
       contenido,
       imagen: imgCheck.dataUrl,
@@ -1237,17 +1347,17 @@ app.delete('/api/respuestas/:no', async (req, res) => {
   }
 });
 
-// 8. Sistema de Solicitudes y Mensajes Privados (MP)
+// 8. Sistema de Solicitudes de Amistad y Chats
 app.get('/api/mp/bandeja', async (req, res) => {
   try {
     const actor = await resolverActor(req);
     if (!actor) return res.status(401).json({ error: 'Token inválido.' });
     const miId = actor.userId;
 
-    const [privRes, pendRes, acepRes] = await Promise.all([
-      pool.query('SELECT ocultar_mp FROM usuarios_privacidad WHERE user_id = $1', [miId]),
+    const [privRes, pendRes, acepRes, usersRes] = await Promise.all([
+      pool.query('SELECT ocultar_mp, cuenta_privada FROM usuarios_privacidad WHERE user_id = $1', [miId]),
       pool.query(
-        `SELECT id, de_nombre, fecha FROM solicitudes
+        `SELECT id, de_id, de_nombre, fecha FROM solicitudes
          WHERE para_id = $1 AND estado = 'pendiente' ORDER BY id DESC`,
         [miId]
       ),
@@ -1265,16 +1375,28 @@ app.get('/api/mp/bandeja', async (req, res) => {
            s.id
          ) DESC`,
         [miId]
-      )
+      ),
+      pool.query('SELECT user_id, username, avatar FROM usuarios_registrados')
     ]);
 
-    const ocultarMp = privRes.rows[0] ? Boolean(privRes.rows[0].ocultar_mp) : false;
+    const userById = {};
+    usersRes.rows.forEach((u) => {
+      userById[u.user_id] = u;
+    });
+
+    const ocultarSolicitudes = privRes.rows[0] ? Boolean(privRes.rows[0].ocultar_mp) : false;
+    const cuentaPrivada = privRes.rows[0] ? Boolean(privRes.rows[0].cuenta_privada) : false;
 
     const contactos = acepRes.rows.map((s) => {
       const otroId = s.de_id === miId ? s.para_id : s.de_id;
-      const etiqueta = s.de_id === miId ? `conversación #${s.id}` : `${s.de_nombre} · #${s.id}`;
+      const uOtro = userById[otroId];
+      const etiqueta = uOtro
+        ? `@${uOtro.username}`
+        : (s.de_id === miId ? `amigo #${s.id}` : `${s.de_nombre} · #${s.id}`);
       return {
         otro_id: otroId,
+        username: uOtro ? uOtro.username : null,
+        avatar: uOtro ? uOtro.avatar : null,
         etiqueta,
         ultimo_msg_id: s.ultimo_msg_id || 0
       };
@@ -1282,7 +1404,8 @@ app.get('/api/mp/bandeja', async (req, res) => {
 
     res.json({
       miId,
-      ocultarMp,
+      ocultarSolicitudes,
+      cuentaPrivada,
       cuenta: actor.esCuenta
         ? {
             username: actor.username,
@@ -1298,8 +1421,8 @@ app.get('/api/mp/bandeja', async (req, res) => {
       contactos
     });
   } catch (err) {
-    console.error('Error al cargar bandeja MP:', err);
-    res.status(500).json({ error: 'Error al cargar mensajes privados.' });
+    console.error('Error al cargar bandeja de amigos/chats:', err);
+    res.status(500).json({ error: 'Error al cargar amigos y chats.' });
   }
 });
 
@@ -1311,7 +1434,7 @@ app.post('/api/mp/solicitar', limitadorPublicar, async (req, res) => {
 
     const tipo = req.body.tipo;
     const no = parseInt(req.body.no, 10);
-    const usernameDestino = String(req.body.username || '').trim().toLowerCase();
+    const usernameDestino = String(req.body.username || '').trim().toLowerCase().replace(/^@+/, '');
     const miNombre = actor.esCuenta
       ? `@${actor.username}`
       : ((req.body.miNombre || '').trim().slice(0, 30) || 'anónimo');
@@ -1338,12 +1461,12 @@ app.post('/api/mp/solicitar', limitadorPublicar, async (req, res) => {
     }
 
     if (!paraId || paraId === miId) {
-      return res.status(400).json({ error: 'No puedes enviarte una solicitud a ti mismo.' });
+      return res.status(400).json({ error: 'No puedes enviarte una solicitud de amistad a ti mismo.' });
     }
 
     const privRes = await pool.query('SELECT ocultar_mp FROM usuarios_privacidad WHERE user_id = $1', [paraId]);
     if (privRes.rows[0] && privRes.rows[0].ocultar_mp) {
-      return res.status(403).json({ error: 'Este usuario tiene las solicitudes privadas desactivadas.' });
+      return res.status(403).json({ error: 'Este usuario tiene las solicitudes de amistad desactivadas.' });
     }
 
     const exRes = await pool.query(
@@ -1355,13 +1478,13 @@ app.post('/api/mp/solicitar', limitadorPublicar, async (req, res) => {
 
     if (existente) {
       if (existente.estado === 'aceptada') {
-        return res.status(400).json({ error: 'Ya tienes una conversación activa con este usuario.' });
+        return res.status(400).json({ error: 'Ya son amigos.' });
       }
       if (existente.de_id === paraId && existente.estado === 'pendiente') {
         await pool.query(`UPDATE solicitudes SET estado = 'aceptada' WHERE id = $1`, [existente.id]);
-        return res.json({ ok: true, mensaje: '¡Solicitud mutua aceptada! Ya pueden chatear en [ chats ].' });
+        return res.json({ ok: true, mensaje: '¡Solicitud de amistad mutua aceptada! Ya pueden chatear.' });
       }
-      return res.status(400).json({ error: 'Ya enviaste una solicitud a este usuario.' });
+      return res.status(400).json({ error: 'Ya enviaste una solicitud de amistad a este usuario.' });
     }
 
     const fecha = new Date().toISOString();
@@ -1370,10 +1493,10 @@ app.post('/api/mp/solicitar', limitadorPublicar, async (req, res) => {
       [miId, miNombre, paraId, fecha]
     );
 
-    res.status(201).json({ ok: true, mensaje: 'Solicitud enviada. Revisa [ chats ] cuando acepte.' });
+    res.status(201).json({ ok: true, mensaje: 'Solicitud de amistad enviada.' });
   } catch (err) {
-    console.error('Error al solicitar MP:', err);
-    res.status(500).json({ error: 'No se pudo enviar la solicitud.' });
+    console.error('Error al solicitar amistad:', err);
+    res.status(500).json({ error: 'No se pudo enviar la solicitud de amistad.' });
   }
 });
 
@@ -1411,7 +1534,7 @@ app.delete('/api/mp/contacto/:otroId', async (req, res) => {
 
     const otroId = (req.params.otroId || '').trim().toLowerCase().replace('#', '');
     if (!/^[a-f0-9]{5}$/.test(otroId)) {
-      return res.status(400).json({ error: 'Contacto no válido.' });
+      return res.status(400).json({ error: 'Amigo no válido.' });
     }
 
     await pool.query(
@@ -1426,8 +1549,8 @@ app.delete('/api/mp/contacto/:otroId', async (req, res) => {
     );
     res.json({ ok: true });
   } catch (err) {
-    console.error('Error al eliminar contacto:', err);
-    res.status(500).json({ error: 'No se pudo eliminar el contacto.' });
+    console.error('Error al eliminar amigo:', err);
+    res.status(500).json({ error: 'No se pudo eliminar el amigo.' });
   }
 });
 
@@ -1481,7 +1604,7 @@ app.get('/api/mp/chat/:otroId', async (req, res) => {
 
     res.json({ mensajes: mensajesSeguros });
   } catch (err) {
-    console.error('Error al cargar chat MP:', err);
+    console.error('Error al cargar chat:', err);
     res.status(500).json({ error: 'Error al cargar el chat.' });
   }
 });
@@ -1510,7 +1633,7 @@ app.post('/api/mp/chat/:otroId', limitadorMP, upload.single('imagen'), async (re
        WHERE ((de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)) AND estado = 'aceptada'`,
       [miId, otroId]
     );
-    if (conRes.rows.length === 0) return res.status(403).json({ error: 'Primero deben aceptar la solicitud.' });
+    if (conRes.rows.length === 0) return res.status(403).json({ error: 'Primero deben aceptar la solicitud de amistad.' });
 
     const fecha = new Date().toISOString();
     const insRes = await pool.query(
@@ -1526,8 +1649,8 @@ app.post('/api/mp/chat/:otroId', limitadorMP, upload.single('imagen'), async (re
       fecha
     });
   } catch (err) {
-    console.error('Error al enviar mensaje MP:', err);
-    res.status(500).json({ error: 'No se pudo enviar el mensaje privado.' });
+    console.error('Error al enviar mensaje:', err);
+    res.status(500).json({ error: 'No se pudo enviar el mensaje.' });
   }
 });
 
@@ -1543,7 +1666,7 @@ app.use((err, _req, res, _next) => {
 inicializarBD()
   .then(() => {
     app.listen(PORT, () => {
-      console.log(`Servidor de Daithona v2.4 corriendo en http://localhost:${PORT}`);
+      console.log(`Servidor de Daithona v2.5 corriendo en http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
