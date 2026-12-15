@@ -79,7 +79,15 @@
           </details>
           <details class="faq-item">
             <summary>¿qué son los tableros?</summary>
-            <p>son categorías temáticas creadas por la comunidad para agrupar publicaciones sobre un mismo tema.</p>
+            <p>son categorías temáticas creadas por usuarios con cuenta verificada para agrupar publicaciones sobre un mismo tema.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿qué es un blog?</summary>
+            <p>es un artículo o crónica personal donde solo el autor puede seguir agregando partes abajo como un hilo, y decide si permite comentarios al final.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿necesito cuenta para participar?</summary>
+            <p>no, puedes publicar posts, blogs y responder como invitado; pero para crear tableros, tener perfil, avatar y banner necesitas una cuenta verificada.</p>
           </details>
           <details class="faq-item">
             <summary>¿qué es una bitácora?</summary>
@@ -332,7 +340,7 @@
           <form id="form-crear">
             <div id="tipo-creacion" role="tablist" aria-label="Tipo de creación">
               <button type="button" id="tab-tipo-post" class="tab-creacion activo" role="tab" aria-selected="true">nuevo post</button>
-              <button type="button" id="tab-tipo-bitacora" class="tab-creacion" role="tab" aria-selected="false">nueva bitácora</button>
+              <button type="button" id="tab-tipo-bitacora" class="tab-creacion" role="tab" aria-selected="false">nuevo blog</button>
               <button type="button" id="tab-tipo-tablero" class="tab-creacion" role="tab" aria-selected="false">nuevo tablero</button>
               <input type="hidden" name="tipo" id="input-tipo" value="post">
             </div>
@@ -346,6 +354,13 @@
                 <select id="select-tablero" name="tablero">
                   <option value="">foro libre (general)</option>
                 </select>
+              </label>
+            </div>
+
+            <div id="campo-opciones-bitacora" class="bitacora-opcion-box" hidden>
+              <label class="check-inline">
+                <input type="checkbox" id="bitacora-permite-comentarios" checked>
+                permitir que otros usuarios comenten al final de este blog
               </label>
             </div>
 
@@ -405,12 +420,12 @@
 
         <div id="hilo-post"></div>
 
-        <!-- Continuaciones exclusivas del autor cuando es una bitácora -->
+        <!-- Continuaciones exclusivas del autor cuando es un blog -->
         <div id="bitacora-entregas-lista" hidden></div>
 
-        <!-- Formulario exclusivo del autor para continuar su bitácora -->
+        <!-- Formulario exclusivo del autor para continuar su blog -->
         <details id="continuar-bitacora" hidden open>
-          <summary>[ + agregar continuación a esta bitácora ]</summary>
+          <summary>[ + agregar continuación a este blog ]</summary>
           <form id="form-continuar-bitacora">
             <label>nueva parte / actualización (máx. 5000 caracteres):
               <textarea id="b-contenido" name="contenido" rows="4" maxlength="5000" placeholder="continúa narrando la historia o noticia..."></textarea>
@@ -434,7 +449,7 @@
 
         <!-- Separador y zona de comentarios de lectores -->
         <div id="zona-comentarios-titulo" class="sub-titulo" hidden>comentarios de los lectores</div>
-        <p id="aviso-comentarios-cerrados" class="vacio" hidden>el autor desactivó los comentarios en esta bitácora.</p>
+        <p id="aviso-comentarios-cerrados" class="vacio" hidden>el autor desactivó los comentarios en este blog.</p>
 
         <div id="hilo-respuestas"></div>
 
