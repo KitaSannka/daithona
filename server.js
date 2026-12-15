@@ -1,9 +1,9 @@
 /* =====================================================
-   DAITHONA - server.js (v2.5 Completo)
+   DAITHONA - server.js (v2.6 Completo)
    Backend permanente con PostgreSQL (Neon), cuentas
    verificadas por correo (Brevo o Resend), sistema de
-   amigos, buscador de usuarios, privacidad de cuenta
-   (publicaciones solo para amigos) y chats.
+   amigos, privacidad de cuenta, chats y roles de
+   administrador y moderador.
    ===================================================== */
 
 const express = require('express');
@@ -128,6 +128,7 @@ async function inicializarBD() {
       username_lower TEXT NOT NULL UNIQUE,
       email TEXT,
       es_admin BOOLEAN NOT NULL DEFAULT FALSE,
+      es_moderador BOOLEAN NOT NULL DEFAULT FALSE,
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
       user_id TEXT NOT NULL UNIQUE,
@@ -243,6 +244,7 @@ async function inicializarBD() {
   await pool.query(`ALTER TABLE mensajes_privados ADD COLUMN IF NOT EXISTS imagen TEXT`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS email TEXT`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS es_admin BOOLEAN NOT NULL DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS es_moderador BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`ALTER TABLE usuarios_privacidad ADD COLUMN IF NOT EXISTS cuenta_privada BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`ALTER TABLE tableros ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS autor_username TEXT`);
@@ -307,6 +309,10 @@ function esUsuarioAdmin(u) {
   if (ADMIN_EMAIL && u.email && u.email.trim().toLowerCase() === ADMIN_EMAIL) return true;
   if (ADMIN_USERNAME && u.username_lower && u.username_lower === ADMIN_USERNAME) return true;
   return false;
+}
+
+function esStaff(actor) {
+  return Boolean(actor && actor.esCuenta && (actor.esAdmin || actor.esModerador));
 }
 
 async function enviarCorreoVerificacion(emailDestino, codigo) {
@@ -403,7 +409,7 @@ async function resolverActor(req) {
   const sessionToken = String(req.headers['x-session-token'] || '').trim();
   if (sessionToken) {
     const res = await pool.query(
-      `SELECT u.id, u.username, u.username_lower, u.email, u.es_admin, u.user_id, u.avatar, u.banner, u.bio, u.creado_en
+      `SELECT u.id, u.username, u.username_lower, u.email, u.es_admin, u.es_moderador, u.user_id, u.avatar, u.banner, u.bio, u.creado_en
        FROM sesiones_cuenta s
        JOIN usuarios_registrados u ON u.id = s.usuario_id
        WHERE s.token = $1`,
@@ -414,6 +420,7 @@ async function resolverActor(req) {
       return {
         esCuenta: true,
         esAdmin: esUsuarioAdmin(u),
+        esModerador: Boolean(u.es_moderador),
         cuentaId: u.id,
         username: u.username,
         userId: u.user_id,
@@ -433,6 +440,7 @@ async function resolverActor(req) {
   return {
     esCuenta: false,
     esAdmin: false,
+    esModerador: false,
     cuentaId: null,
     username: null,
     userId: guestId,
@@ -472,7 +480,7 @@ app.use(express.json({ limit: '50kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.static(__dirname));
 
-// 6. Rutas de Administrador, Cuentas, Perfiles, Buscador de Usuarios y Privacidad
+// 6. Rutas de Administrador (Base de Datos y Designación de Moderadores)
 app.get('/api/admin/base-datos', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -487,6 +495,7 @@ app.get('/api/admin/base-datos', async (req, res) => {
           u.username,
           u.email,
           u.es_admin,
+          u.es_moderador,
           u.user_id,
           u.avatar,
           u.banner,
@@ -536,6 +545,37 @@ app.get('/api/admin/base-datos', async (req, res) => {
   }
 });
 
+// Designar o quitar rol de moderador a una cuenta registrada (solo administrador)
+app.post('/api/admin/usuarios/:id/moderador', async (req, res) => {
+  try {
+    const actor = await resolverActor(req);
+    if (!actor || !actor.esCuenta || !actor.esAdmin) {
+      return res.status(403).json({ error: 'Acceso denegado. Solo el administrador puede designar moderadores.' });
+    }
+
+    const id = parseInt(req.params.id, 10);
+    if (!id) return res.status(400).json({ error: 'ID de usuario inválido.' });
+    if (id === actor.cuentaId) {
+      return res.status(400).json({ error: 'No puedes cambiar el rol de tu propia cuenta administradora.' });
+    }
+
+    const uRes = await pool.query('SELECT id, username, es_admin FROM usuarios_registrados WHERE id = $1', [id]);
+    const u = uRes.rows[0];
+    if (!u) return res.status(404).json({ error: 'El usuario no existe.' });
+    if (u.es_admin) {
+      return res.status(400).json({ error: 'No se puede modificar el rol de una cuenta administradora.' });
+    }
+
+    const esModerador = Boolean(req.body.esModerador);
+    await pool.query('UPDATE usuarios_registrados SET es_moderador = $1 WHERE id = $2', [esModerador, id]);
+
+    res.json({ ok: true, id, username: u.username, es_moderador: esModerador });
+  } catch (err) {
+    console.error('Error al cambiar rol de moderador:', err);
+    res.status(500).json({ error: 'No se pudo actualizar el rol de moderador.' });
+  }
+});
+
 app.delete('/api/admin/usuarios/:id', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -578,7 +618,7 @@ app.get('/api/usuarios/buscar', async (req, res) => {
     let uRes;
     if (q) {
       uRes = await pool.query(
-        `SELECT u.username, u.user_id, u.avatar, u.bio,
+        `SELECT u.username, u.user_id, u.avatar, u.bio, u.es_admin, u.es_moderador,
                 COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
                 COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada
          FROM usuarios_registrados u
@@ -590,7 +630,7 @@ app.get('/api/usuarios/buscar', async (req, res) => {
       );
     } else {
       uRes = await pool.query(
-        `SELECT u.username, u.user_id, u.avatar, u.bio,
+        `SELECT u.username, u.user_id, u.avatar, u.bio, u.es_admin, u.es_moderador,
                 COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
                 COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada
          FROM usuarios_registrados u
@@ -621,6 +661,8 @@ app.get('/api/usuarios/buscar', async (req, res) => {
         return {
           username: u.username,
           avatar: u.avatar,
+          es_admin: Boolean(u.es_admin),
+          es_moderador: Boolean(u.es_moderador),
           bio: u.cuenta_privada && estadoRelacion !== 'amigo' ? '' : u.bio,
           cuenta_privada: Boolean(u.cuenta_privada),
           estado_relacion: estadoRelacion,
@@ -757,9 +799,9 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
     );
 
     const ins = await pool.query(
-      `INSERT INTO usuarios_registrados (username, username_lower, email, es_admin, password_hash, password_salt, user_id, creado_en)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING id, username, username_lower, email, es_admin, user_id, avatar, banner, bio, creado_en`,
+      `INSERT INTO usuarios_registrados (username, username_lower, email, es_admin, es_moderador, password_hash, password_salt, user_id, creado_en)
+       VALUES ($1, $2, $3, $4, FALSE, $5, $6, $7, $8)
+       RETURNING id, username, username_lower, email, es_admin, es_moderador, user_id, avatar, banner, bio, creado_en`,
       [username, username.toLowerCase(), email, esAdminNuevo, hash, salt, userId, creadoEn]
     );
     const usuario = ins.rows[0];
@@ -781,7 +823,8 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
         banner: usuario.banner,
         bio: usuario.bio,
         creadoEn: usuario.creado_en,
-        esAdmin: esUsuarioAdmin(usuario)
+        esAdmin: esUsuarioAdmin(usuario),
+        esModerador: Boolean(usuario.es_moderador)
       }
     });
   } catch (err) {
@@ -823,7 +866,8 @@ app.post('/api/auth/login', limitadorAuth, async (req, res) => {
         banner: usuario.banner,
         bio: usuario.bio,
         creadoEn: usuario.creado_en,
-        esAdmin: esUsuarioAdmin(usuario)
+        esAdmin: esUsuarioAdmin(usuario),
+        esModerador: Boolean(usuario.es_moderador)
       }
     });
   } catch (err) {
@@ -888,7 +932,8 @@ app.post(
           banner: nuevoBanner,
           bio,
           creadoEn: actor.creadoEn,
-          esAdmin: actor.esAdmin
+          esAdmin: actor.esAdmin,
+          esModerador: actor.esModerador
         }
       });
     } catch (err) {
@@ -906,7 +951,7 @@ app.get('/api/perfiles/:username', async (req, res) => {
     const uname = String(req.params.username || '').trim().toLowerCase();
 
     const uRes = await pool.query(
-      'SELECT username, user_id, avatar, banner, bio, creado_en FROM usuarios_registrados WHERE username_lower = $1',
+      'SELECT username, username_lower, email, es_admin, es_moderador, user_id, avatar, banner, bio, creado_en FROM usuarios_registrados WHERE username_lower = $1',
       [uname]
     );
     const perfil = uRes.rows[0];
@@ -948,6 +993,8 @@ app.get('/api/perfiles/:username', async (req, res) => {
         banner: puedeVerContenido ? perfil.banner : null,
         bio: puedeVerContenido ? perfil.bio : '',
         creadoEn: perfil.creado_en,
+        es_admin: esUsuarioAdmin(perfil),
+        es_moderador: Boolean(perfil.es_moderador),
         es_mio: esMio,
         es_amigo: esAmigo,
         cuenta_privada: cuentaPrivada,
@@ -1129,12 +1176,12 @@ app.get('/api/datos', async (req, res) => {
   }
 });
 
-// Crear tablero (solo cuentas verificadas)
+// Crear tablero (solo administradores y moderadores)
 app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (req, res) => {
   try {
     const actor = await resolverActor(req);
-    if (!actor || !actor.esCuenta) {
-      return res.status(403).json({ error: 'Solo los usuarios con cuenta verificada pueden crear tableros.' });
+    if (!esStaff(actor)) {
+      return res.status(403).json({ error: 'Solo los administradores y moderadores pueden crear tableros.' });
     }
 
     const titulo = (req.body.titulo || '').trim().replace(/\s+/g, ' ').slice(0, 60);
@@ -1180,7 +1227,7 @@ app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (
   }
 });
 
-// Borrar tablero
+// Borrar tablero (autor, moderador o administrador)
 app.delete('/api/tableros/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -1192,8 +1239,7 @@ app.delete('/api/tableros/:no', async (req, res) => {
     if (!tab) return res.status(404).json({ error: 'El tablero no existe.' });
 
     const esAutor = actor && (tab.autor_token === actor.authToken || tab.autor_id === actor.userId);
-    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
-    if (!esAutor && !esAdmin) {
+    if (!esAutor && !esStaff(actor)) {
       return res.status(403).json({ error: 'No tienes permiso para borrar este tablero.' });
     }
 
@@ -1205,7 +1251,7 @@ app.delete('/api/tableros/:no', async (req, res) => {
   }
 });
 
-// Crear publicación o bitácora
+// Crear publicación o blog
 app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -1262,7 +1308,7 @@ app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req
       respuestas: []
     });
   } catch (err) {
-    console.error('Error al crear post/bitácora:', err);
+    console.error('Error al crear post/blog:', err);
     res.status(500).json({ error: 'No se pudo publicar.' });
   }
 });
@@ -1314,12 +1360,12 @@ app.post('/api/bitacoras/:no/entregas', limitadorPublicar, upload.single('imagen
       fecha
     });
   } catch (err) {
-    console.error('Error al agregar entrega de bitácora:', err);
+    console.error('Error al agregar entrega de blog:', err);
     res.status(500).json({ error: 'No se pudo agregar la continuación.' });
   }
 });
 
-// Borrar entrega de bitácora
+// Borrar entrega de blog (autor, moderador o administrador)
 app.delete('/api/bitacoras/entregas/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -1337,20 +1383,19 @@ app.delete('/api/bitacoras/entregas/:no', async (req, res) => {
     if (!ent) return res.status(404).json({ error: 'La entrega no existe.' });
 
     const esAutor = actor && (ent.autor_token === actor.authToken || ent.autor_id === actor.userId);
-    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
-    if (!esAutor && !esAdmin) {
+    if (!esAutor && !esStaff(actor)) {
       return res.status(403).json({ error: 'No tienes permiso para borrar esta entrega.' });
     }
 
     await pool.query('DELETE FROM bitacora_entregas WHERE no = $1', [no]);
     res.json({ ok: true });
   } catch (err) {
-    console.error('Error al borrar entrega de bitácora:', err);
+    console.error('Error al borrar entrega de blog:', err);
     res.status(500).json({ error: 'Error al borrar la entrega.' });
   }
 });
 
-// Activar o desactivar comentarios en un blog (solo autor o admin)
+// Activar o desactivar comentarios en un blog (solo autor, moderador o admin)
 app.post('/api/bitacoras/:no/comentarios', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -1364,8 +1409,7 @@ app.post('/api/bitacoras/:no/comentarios', async (req, res) => {
     }
 
     const esAutor = actor && (post.autor_token === actor.authToken || post.autor_id === actor.userId);
-    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
-    if (!esAutor && !esAdmin) {
+    if (!esAutor && !esStaff(actor)) {
       return res.status(403).json({ error: 'No tienes permiso para cambiar esta opción.' });
     }
 
@@ -1378,7 +1422,7 @@ app.post('/api/bitacoras/:no/comentarios', async (req, res) => {
   }
 });
 
-// Borrar publicación
+// Borrar publicación (autor, moderador o administrador)
 app.delete('/api/posts/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -1390,8 +1434,7 @@ app.delete('/api/posts/:no', async (req, res) => {
     if (!post) return res.status(404).json({ error: 'La publicación no existe.' });
 
     const esAutor = actor && (post.autor_token === actor.authToken || post.autor_id === actor.userId);
-    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
-    if (!esAutor && !esAdmin) {
+    if (!esAutor && !esStaff(actor)) {
       return res.status(403).json({ error: 'No tienes permiso para borrar esta publicación.' });
     }
 
@@ -1468,7 +1511,7 @@ app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen')
   }
 });
 
-// Borrar respuesta
+// Borrar respuesta (autor, moderador o administrador)
 app.delete('/api/respuestas/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -1480,8 +1523,7 @@ app.delete('/api/respuestas/:no', async (req, res) => {
     if (!resp) return res.status(404).json({ error: 'El comentario no existe.' });
 
     const esAutor = actor && (resp.autor_token === actor.authToken || resp.autor_id === actor.userId);
-    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
-    if (!esAutor && !esAdmin) {
+    if (!esAutor && !esStaff(actor)) {
       return res.status(403).json({ error: 'No tienes permiso para borrar este comentario.' });
     }
 
@@ -1560,7 +1602,8 @@ app.get('/api/mp/bandeja', async (req, res) => {
             banner: actor.banner,
             bio: actor.bio,
             creadoEn: actor.creadoEn,
-            esAdmin: actor.esAdmin
+            esAdmin: actor.esAdmin,
+            esModerador: actor.esModerador
           }
         : null,
       pendientes: pendRes.rows,
@@ -1812,7 +1855,7 @@ app.use((err, _req, res, _next) => {
 inicializarBD()
   .then(() => {
     app.listen(PORT, () => {
-      console.log(`Servidor de Daithona v2.5 corriendo en http://localhost:${PORT}`);
+      console.log(`Servidor de Daithona v2.6 corriendo en http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
