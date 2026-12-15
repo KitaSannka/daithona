@@ -1,9 +1,9 @@
 /* =====================================================
-   DAITHONA - server.js (v2.3 Completo)
+   DAITHONA - server.js (v2.4 Completo)
    Backend permanente con PostgreSQL (Neon), cuentas
-   permanentes verificadas por correo, rol admin seguro
-   vinculado a cuenta, perfiles públicos, privacidad,
-   moderación y mensajes privados (MP).
+   permanentes verificadas por correo (Brevo o Resend),
+   rol admin seguro vinculado a cuenta, perfiles públicos,
+   privacidad, moderación y mensajes privados (MP).
    ===================================================== */
 
 const express = require('express');
@@ -18,6 +18,10 @@ const PORT = process.env.PORT || 3000;
 // Cuenta administradora configurada por correo verificado (o usuario) en variables de entorno
 const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
 const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || '').trim().toLowerCase();
+
+// Proveedores de correo (Brevo permite enviar a todos usando tu Gmail; Resend requiere dominio propio)
+const BREVO_API_KEY = (process.env.BREVO_API_KEY || '').trim();
+const BREVO_FROM_EMAIL = (process.env.BREVO_FROM_EMAIL || ADMIN_EMAIL || '').trim();
 const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
 const RESEND_FROM = (process.env.RESEND_FROM || 'Daithona <onboarding@resend.dev>').trim();
 
@@ -291,53 +295,102 @@ function esUsuarioAdmin(u) {
 }
 
 async function enviarCorreoVerificacion(emailDestino, codigo) {
-  if (!RESEND_API_KEY) {
-    console.log(`[DAITHONA VERIFICACIÓN] Código para ${emailDestino}: ${codigo}`);
-    return { ok: false, sinConfigurar: true };
-  }
+  const asunto = `Código de verificación de Daithona: ${codigo}`;
+  const texto = `Hola,\n\nTu código de verificación para crear tu cuenta en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`;
 
-  const respuesta = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${RESEND_API_KEY}`,
-      'Content-Type': 'application/json'
-    },
-    body: JSON.stringify({
-      from: RESEND_FROM,
-      to: [emailDestino],
-      subject: `Código de verificación de Daithona: ${codigo}`,
-      text: `Hola,\n\nTu código de verificación para crear tu cuenta en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`
-    })
-  });
-
-  if (!respuesta.ok) {
-    const detalle = await respuesta.text().catch(() => '');
-    console.error('Error al enviar correo con Resend:', respuesta.status, detalle);
-
-    if (respuesta.status === 401) {
+  // 1. Si Brevo está configurado (permite enviar a TODOS usando tu Gmail sin dominio propio)
+  if (BREVO_API_KEY) {
+    if (!esEmailValido(BREVO_FROM_EMAIL)) {
       return {
         ok: false,
         sinConfigurar: false,
-        mensajeError: 'La clave RESEND_API_KEY en Render es inválida o fue revocada.'
+        mensajeError: 'Falta configurar BREVO_FROM_EMAIL en Render con tu correo verificado en Brevo.'
       };
     }
 
-    if (respuesta.status === 403 && (detalle.includes('testing emails') || detalle.includes('verify a domain'))) {
+    const respBrevo = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': BREVO_API_KEY,
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
+      body: JSON.stringify({
+        sender: { name: 'Daithona', email: BREVO_FROM_EMAIL },
+        to: [{ email: emailDestino }],
+        subject: asunto,
+        textContent: texto
+      })
+    });
+
+    if (!respBrevo.ok) {
+      const detalle = await respBrevo.text().catch(() => '');
+      console.error('Error al enviar correo con Brevo:', respBrevo.status, detalle);
+      if (respBrevo.status === 401) {
+        return {
+          ok: false,
+          sinConfigurar: false,
+          mensajeError: 'La clave BREVO_API_KEY en Render es inválida.'
+        };
+      }
       return {
         ok: false,
         sinConfigurar: false,
-        mensajeError: 'Modo prueba de Resend: con onboarding@resend.dev solo puedes enviar códigos al mismo correo con el que creaste tu cuenta en Resend. Para enviar a otros correos, verifica un dominio propio en resend.com/domains.'
+        mensajeError: 'Brevo no pudo enviar el correo. Verifica que BREVO_FROM_EMAIL esté confirmado en Senders.'
       };
     }
 
-    return {
-      ok: false,
-      sinConfigurar: false,
-      mensajeError: 'Resend no pudo enviar el correo. Revisa los logs en Render o verifica tu dominio.'
-    };
+    return { ok: true };
   }
 
-  return { ok: true };
+  // 2. Si Resend está configurado
+  if (RESEND_API_KEY) {
+    const respuesta = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${RESEND_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        from: RESEND_FROM,
+        to: [emailDestino],
+        subject: asunto,
+        text: texto
+      })
+    });
+
+    if (!respuesta.ok) {
+      const detalle = await respuesta.text().catch(() => '');
+      console.error('Error al enviar correo con Resend:', respuesta.status, detalle);
+
+      if (respuesta.status === 401) {
+        return {
+          ok: false,
+          sinConfigurar: false,
+          mensajeError: 'La clave RESEND_API_KEY en Render es inválida o fue revocada.'
+        };
+      }
+
+      if (respuesta.status === 403 && (detalle.includes('testing emails') || detalle.includes('verify a domain'))) {
+        return {
+          ok: false,
+          sinConfigurar: false,
+          mensajeError: 'Modo prueba de Resend: con onboarding@resend.dev solo puedes enviar códigos al mismo correo de tu cuenta Resend. Para enviar a todos, configura Brevo (gratis con Gmail) o verifica un dominio propio en Resend.'
+        };
+      }
+
+      return {
+        ok: false,
+        sinConfigurar: false,
+        mensajeError: 'Resend no pudo enviar el correo. Revisa los logs en Render o verifica tu dominio.'
+      };
+    }
+
+    return { ok: true };
+  }
+
+  console.log(`[DAITHONA VERIFICACIÓN] Código para ${emailDestino}: ${codigo}`);
+  return { ok: false, sinConfigurar: true };
 }
 
 function tokenAIdPublico(token) {
@@ -542,7 +595,7 @@ app.post('/api/auth/enviar-codigo', limitadorAuth, async (req, res) => {
     if (!envio.ok) {
       if (envio.sinConfigurar) {
         return res.status(503).json({
-          error: 'El servidor aún no tiene configurada la variable RESEND_API_KEY en Render para enviar correos.'
+          error: 'El servidor aún no tiene configurada BREVO_API_KEY o RESEND_API_KEY en Render.'
         });
       }
       return res.status(502).json({
@@ -1490,7 +1543,7 @@ app.use((err, _req, res, _next) => {
 inicializarBD()
   .then(() => {
     app.listen(PORT, () => {
-      console.log(`Servidor de Daithona v2.3 corriendo en http://localhost:${PORT}`);
+      console.log(`Servidor de Daithona v2.4 corriendo en http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
