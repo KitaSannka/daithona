@@ -1,8 +1,8 @@
 /* =====================================================
-   DAITHONA - app.js (v2.0 Completo)
-   Gestión de estado limpia, navegación por hash,
-   creación con vista previa, lectura de hilos anidados,
-   privacidad, moderación y chats privados sin bloqueos.
+   DAITHONA - app.js (v2.1 Completo)
+   Cuentas permanentes opcionales, modo invitado, perfiles
+   públicos con banner/avatar/posteos, privacidad,
+   moderación y chats privados sin bloqueos.
    ===================================================== */
 (function () {
   'use strict';
@@ -104,7 +104,6 @@
     return claveDe(new Date(iso));
   }
 
-  // Hora compacta (HH:MM) con fecha completa en tooltip
   function formatoHora(iso) {
     var d = new Date(iso);
     return dosD(d.getHours()) + ':' + dosD(d.getMinutes());
@@ -306,6 +305,11 @@
         if (p) p.respuestas = p.respuestas.filter(function (r) { return r.no !== no; });
         render();
       }
+    } catch (e) {
+      mostrarAviso($('centro'), 'error de red al borrar.', true);
+    }
+  }
+
   async function enviarSolicitudMP(tipo, no, username) {
     var miNombre = estado.cuenta
       ? '@' + estado.cuenta.username
@@ -329,6 +333,25 @@
   }
 
   function crearBotonBorrar(tipoItem, no, postPadreNo) {
+    var btnDel = el('a', { href: '#', clase: 'btn-borrar', texto: '[ borrar ]' });
+    btnDel.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (btnDel.dataset.confirmado === '1') {
+        borrarItem(tipoItem, no, postPadreNo);
+      } else {
+        btnDel.dataset.confirmado = '1';
+        btnDel.textContent = '[ ¿confirmar borrado? ]';
+        setTimeout(function () {
+          if (btnDel.parentNode) {
+            btnDel.dataset.confirmado = '';
+            btnDel.textContent = '[ borrar ]';
+          }
+        }, 3500);
+      }
+    });
+    return btnDel;
+  }
+
   /* ---------- Metadatos compactos con enlace a perfil si tiene cuenta ---------- */
   function meta(item, no) {
     var autorNodo;
@@ -373,7 +396,6 @@
     var enHilo = r.vista === 'hilo';
     var enListado = !enChats && !enPerfil && !enAcceso && !enHilo;
 
-    // Actualizar navegación superior
     if ($('nav-foro')) $('nav-foro').className = enListado ? 'activo' : '';
     if ($('nav-chats')) {
       var pend = estado.pendientes.length;
@@ -582,7 +604,6 @@
     $('perfil-fecha-registro').textContent = 'miembro desde ' + formatoFechaCompleta(p.creadoEn);
     bioEl.textContent = p.bio || 'este usuario todavía no escribió una biografía.';
 
-    // Banner
     var bannerImg = $('perfil-banner-img');
     var bannerWrap = $('perfil-banner-wrap');
     if (p.banner) {
@@ -596,7 +617,6 @@
       bannerWrap.classList.remove('con-imagen');
     }
 
-    // Avatar
     var avatarImg = $('perfil-avatar-img');
     var avatarFb = $('perfil-avatar-fallback');
     if (p.avatar) {
@@ -611,13 +631,11 @@
       avatarFb.textContent = p.username.slice(0, 1).toUpperCase();
     }
 
-    // Estadísticas
     statsEl.innerHTML = '';
     statsEl.appendChild(el('span', { texto: p.stats.posts + (p.stats.posts === 1 ? ' post' : ' posts') }));
     statsEl.appendChild(el('span', { texto: ' · ' + p.stats.tableros + (p.stats.tableros === 1 ? ' tablero' : ' tableros') }));
     statsEl.appendChild(el('span', { texto: ' · ' + p.stats.respuestas + (p.stats.respuestas === 1 ? ' comentario' : ' comentarios') }));
 
-    // Acciones
     accEl.innerHTML = '';
     if (p.es_mio) {
       var btnEdit = el('a', {
@@ -648,7 +666,6 @@
 
     $('perfil-editor-box').hidden = !(p.es_mio && estado.editandoPerfil);
 
-    // Tableros creados
     var tabsList = $('perfil-lista-tableros');
     tabsList.innerHTML = '';
     tabsBox.hidden = tabs.length === 0;
@@ -660,7 +677,6 @@
       ]));
     });
 
-    // Posts del usuario
     $('perfil-posts-titulo').textContent = 'publicaciones de @' + p.username + ' (' + posts.length + ')';
     postsDiv.innerHTML = '';
     if (!posts.length) {
@@ -705,7 +721,6 @@
     var conDiv = $('mp-contactos');
     if (!solDiv || !conDiv) return;
 
-    // Marcar novedades vistas al entrar a #chats
     var maxId = 0;
     estado.contactos.forEach(function (c) {
       if (c.ultimo_msg_id > maxId) maxId = c.ultimo_msg_id;
@@ -756,7 +771,7 @@
     if (!estado.contactos.length) {
       conDiv.appendChild(el('p', {
         clase: 'vacio',
-        texto: 'no tienes conversaciones activas. haz clic en [ + mp ] en cualquier publicación para enviar una solicitud.'
+        texto: 'no tienes conversaciones activas. haz clic en [ + mp ] en cualquier publicación o perfil para enviar una solicitud.'
       }));
     } else {
       conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'conversaciones activas:' }));
@@ -1942,7 +1957,6 @@
       estado.respondiendoA = null;
       render();
 
-      // Desplazar suavemente hacia la respuesta recién publicada
       setTimeout(function () {
         var nodoNuevo = $('r-' + data.no);
         if (nodoNuevo) nodoNuevo.scrollIntoView({ behavior: 'smooth', block: 'center' });
