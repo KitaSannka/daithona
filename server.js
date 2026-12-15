@@ -1129,17 +1129,17 @@ app.get('/api/datos', async (req, res) => {
   }
 });
 
-// Crear tablero
+// Crear tablero (solo cuentas verificadas)
 app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (req, res) => {
   try {
     const actor = await resolverActor(req);
-    if (!actor) return res.status(401).json({ error: 'Token de usuario inválido.' });
+    if (!actor || !actor.esCuenta) {
+      return res.status(403).json({ error: 'Solo los usuarios con cuenta verificada pueden crear tableros.' });
+    }
 
     const titulo = (req.body.titulo || '').trim().replace(/\s+/g, ' ').slice(0, 60);
     const descripcion = (req.body.contenido || '').trim().slice(0, 2000);
-    const nombre = actor.esCuenta
-      ? actor.username
-      : ((req.body.nombre || '').trim().slice(0, 30) || 'anónimo');
+    const nombre = actor.username;
 
     if (!titulo || !descripcion) {
       return res.status(400).json({ error: 'El nombre y la descripción del tablero son obligatorios.' });
@@ -1267,21 +1267,21 @@ app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req
   }
 });
 
-// Agregar nueva entrega/continuación a una bitácora (solo el autor)
+// Agregar nueva entrega/continuación a un blog (solo el autor)
 app.post('/api/bitacoras/:no/entregas', limitadorPublicar, upload.single('imagen'), async (req, res) => {
   try {
     const actor = await resolverActor(req);
     if (!actor) return res.status(401).json({ error: 'Token de usuario inválido.' });
 
     const postNo = parseInt(req.params.no, 10);
-    if (!postNo) return res.status(400).json({ error: 'Bitácora no válida.' });
+    if (!postNo) return res.status(400).json({ error: 'Blog no válido.' });
 
     const contenido = (req.body.contenido || '').trim().slice(0, 5000);
     const imgCheck = archivoADataUrlSegura(req.file);
     if (imgCheck.error) return res.status(400).json({ error: imgCheck.error });
 
     if (!contenido && !imgCheck.dataUrl) {
-      return res.status(400).json({ error: 'Escribe texto o adjunta una imagen para continuar la bitácora.' });
+      return res.status(400).json({ error: 'Escribe texto o adjunta una imagen para continuar el blog.' });
     }
 
     const postRes = await pool.query(
@@ -1290,12 +1290,12 @@ app.post('/api/bitacoras/:no/entregas', limitadorPublicar, upload.single('imagen
     );
     const post = postRes.rows[0];
     if (!post || post.tipo !== 'bitacora') {
-      return res.status(404).json({ error: 'La bitácora no existe.' });
+      return res.status(404).json({ error: 'El blog no existe.' });
     }
 
     const esAutor = post.autor_token === actor.authToken || post.autor_id === actor.userId;
     if (!esAutor) {
-      return res.status(403).json({ error: 'Solo el autor original puede agregar continuaciones a esta bitácora.' });
+      return res.status(403).json({ error: 'Solo el autor original puede agregar continuaciones a este blog.' });
     }
 
     const no = await obtenerSiguienteNo();
@@ -1350,17 +1350,17 @@ app.delete('/api/bitacoras/entregas/:no', async (req, res) => {
   }
 });
 
-// Activar o desactivar comentarios en una bitácora (solo autor o admin)
+// Activar o desactivar comentarios en un blog (solo autor o admin)
 app.post('/api/bitacoras/:no/comentarios', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
-    if (!no) return res.status(400).json({ error: 'Bitácora no válida.' });
+    if (!no) return res.status(400).json({ error: 'Blog no válido.' });
 
     const actor = await resolverActor(req);
     const postRes = await pool.query('SELECT tipo, autor_token, autor_id FROM posts WHERE no = $1', [no]);
     const post = postRes.rows[0];
     if (!post || post.tipo !== 'bitacora') {
-      return res.status(404).json({ error: 'La bitácora no existe.' });
+      return res.status(404).json({ error: 'El blog no existe.' });
     }
 
     const esAutor = actor && (post.autor_token === actor.authToken || post.autor_id === actor.userId);
@@ -1425,7 +1425,7 @@ app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen')
     const post = await pool.query('SELECT no, tipo, permite_comentarios FROM posts WHERE no = $1', [postNo]);
     if (post.rows.length === 0) return res.status(404).json({ error: 'El hilo no existe.' });
     if (post.rows[0].tipo === 'bitacora' && post.rows[0].permite_comentarios === false) {
-      return res.status(403).json({ error: 'El autor desactivó los comentarios en esta bitácora.' });
+      return res.status(403).json({ error: 'El autor desactivó los comentarios en este blog.' });
     }
 
     if (padre) {
