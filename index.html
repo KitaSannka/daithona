@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="estilos.css?v=12">
+  <link rel="stylesheet" href="estilos.css?v=13">
 </head>
 <body>
 
@@ -19,6 +19,7 @@
       <a href="#" id="nav-crear">[ + crear ]</a>
       <a href="#chats" id="nav-chats">[ chats ]</a>
       <a href="#acceso" id="nav-cuenta">[ cuenta ]</a>
+      <a href="#admin-db" id="nav-admin-db" hidden>[ base de datos ]</a>
       <a href="#tableros" class="solo-movil">[ tableros ]</a>
       <a href="#panel-usuario" class="solo-movil">[ sesión ]</a>
     </nav>
@@ -203,11 +204,27 @@
               <input type="hidden" id="auth-modo" value="login">
 
               <label>nombre de usuario *:
-                <input type="text" id="auth-username" maxlength="20" required autocomplete="username">
+                <input type="text" id="auth-username" maxlength="18" required autocomplete="username">
+              </label>
+
+              <div id="campo-auth-email" hidden>
+                <label for="auth-email">correo electrónico *:</label>
+                <div class="auth-email-fila">
+                  <input type="email" id="auth-email" maxlength="120" autocomplete="email">
+                  <button type="button" id="btn-enviar-codigo" class="btn-secundario">enviar código</button>
+                </div>
+              </div>
+
+              <label id="campo-auth-codigo" hidden>código de verificación *:
+                <input type="text" id="auth-codigo" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
               </label>
 
               <label>contraseña *:
-                <input type="password" id="auth-password" maxlength="100" placeholder="••••••••" required autocomplete="current-password">
+                <input type="password" id="auth-password" maxlength="18" placeholder="••••••••" required autocomplete="current-password">
+              </label>
+
+              <label id="campo-auth-password-confirm" hidden>confirmar contraseña *:
+                <input type="password" id="auth-password-confirm" maxlength="18" placeholder="••••••••" autocomplete="new-password">
               </label>
 
               <div class="acceso-botones">
@@ -215,6 +232,34 @@
                 <button type="submit" id="btn-auth-submit">entrar a mi cuenta</button>
               </div>
             </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- 1D. Vista de Base de Datos (Solo Administrador #admin-db) -->
+      <section id="vista-admin-db" hidden aria-label="Base de datos de administración">
+        <div class="barra-superior-vista">
+          <a href="#" id="volver-desde-admin-db">&lt; volver al foro</a>
+          <span class="vista-etiqueta">administración · base de datos</span>
+        </div>
+
+        <div class="panel-centro-caja">
+          <h2>resumen de base de datos</h2>
+          <div id="admin-db-stats" class="admin-stats-grid"></div>
+        </div>
+
+        <div class="panel-centro-caja">
+          <h2>registros del sistema</h2>
+          <div class="admin-db-cuerpo">
+            <div class="admin-db-controles">
+              <div class="acceso-tabs" role="tablist">
+                <button type="button" id="tab-db-usuarios" class="tab-creacion activo">usuarios registrados</button>
+                <button type="button" id="tab-db-tableros" class="tab-creacion">tableros</button>
+                <button type="button" id="tab-db-posts" class="tab-creacion">posts recientes</button>
+              </div>
+              <input type="text" id="admin-db-buscar" placeholder="filtrar por usuario, correo, id o título..." autocomplete="off">
+            </div>
+            <div id="admin-db-contenido"></div>
           </div>
         </div>
       </section>
@@ -392,6 +437,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=12"></script>
+  <script src="app.js?v=13"></script>
 </body>
 </html>
