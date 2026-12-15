@@ -3,23 +3,6 @@ DAITHONA - estilos.css
 Tema: cielo azul con nubes, paneles celestes
 ===================================================== */
 
-/* ---------- Paleta de colores ---------- /
-:root {
---fondo-panel:      #8fd3ff;   / cuerpo de los paneles laterales /
---fondo-post:       rgba(232, 246, 255, 0.88); / cuerpo de posts (semi transparente) /
---barra-titulo:     #62bdfa;   / barra de título de cada panel /
---borde:            #2f8de4;   / bordes de los paneles /
---borde-suave:      #7cc4f5;   / líneas internas /
---texto:            #1d4f99;   / texto normal /
---texto-claro:      #4a7fc0;   / texto secundario (fechas, meta) /
---enlace:           #1565c0;
---enlace-hover:     #e8458b;   / acento rosado al pasar el mouse */
---blanco:           #ffffff;
---sombra:           0 1px 4px rgba(30, 100, 190, 0.35);
---logo:             #1f8fff;
---logo-sombra:      #0a3f94;
-}
-
 /* ---------- Base ---------- */
 body, input, textarea, button {
 text-transform: lowercase;
@@ -40,16 +23,16 @@ padding: 0 10px 20px;
 font-family: Verdana, "Segoe UI", Arial, sans-serif;
 font-size: 12px;
 line-height: 1.6;
-color: var(--texto);
+color: #1d4f99;
 }
 
 a {
-color: var(--enlace);
+color: #1565c0;
 text-decoration: none;
 }
 
 a:hover {
-color: var(--enlace-hover);
+color: #e8458b;
 text-decoration: underline;
 }
 
@@ -60,7 +43,7 @@ font-weight: normal;
 
 hr {
 border: 0;
-border-top: 1px dotted var(--borde-suave);
+border-top: 1px dotted #7cc4f5;
 margin: 12px 0;
 }
 
@@ -81,10 +64,10 @@ font-family: "Baloo 2", "Arial Rounded MT Bold", "Hiragino Maru Gothic ProN", "C
 font-size: 76px;
 font-weight: 800;
 letter-spacing: -3px;
-color: var(--logo);
+color: #1f8fff;
 text-shadow:
-2px 2px 0 var(--logo-sombra),
-4px 4px 0 var(--logo-sombra),
+2px 2px 0 #0a3f94,
+4px 4px 0 #0a3f94,
 6px 6px 8px rgba(10, 63, 148, 0.55),
 0 0 10px rgba(255, 255, 255, 0.95),
 0 0 20px rgba(255, 255, 255, 0.7);
@@ -120,10 +103,10 @@ min-width: 0;
 /* ---------- Paneles laterales ---------- */
 #columna-izquierda section,
 #columna-derecha section {
-background: var(--fondo-panel);
-border: 1px solid var(--borde);
+background: #8fd3ff;
+border: 1px solid #2f8de4;
 border-radius: 4px;
-box-shadow: var(--sombra);
+box-shadow: 0 1px 4px rgba(30, 100, 190, 0.35);
 padding: 0 0 10px;
 overflow: hidden;
 }
@@ -131,9 +114,9 @@ overflow: hidden;
 #columna-izquierda h2,
 #columna-derecha h2,
 #feed > h2 {
-background: var(--barra-titulo);
-border-bottom: 1px dotted var(--blanco);
-color: var(--blanco);
+background: #62bdfa;
+border-bottom: 1px dotted #ffffff;
+color: #ffffff;
 font-size: 11px;
 font-weight: bold;
 letter-spacing: 3px;
@@ -164,26 +147,26 @@ margin-bottom: 8px;
 }
 
 #calendario th {
-color: var(--enlace);
+color: #1565c0;
 font-weight: bold;
 padding: 3px 0;
 }
 
 #calendario td {
 padding: 3px 0;
-color: var(--texto-claro);
+color: #4a7fc0;
 }
 
 #calendario td a {
 display: block;
 border-radius: 3px;
 padding: 1px 0;
-color: var(--enlace);
+color: #1565c0;
 }
 
 #calendario td a:hover {
-background: var(--blanco);
-color: var(--enlace-hover);
+background: #ffffff;
+color: #e8458b;
 text-decoration: none;
 }
 
@@ -212,7 +195,7 @@ margin-bottom: 8px;
 }
 
 #tableros li {
-border-bottom: 1px dotted var(--borde-suave);
+border-bottom: 1px dotted #7cc4f5;
 }
 
 #tableros li:last-child {
@@ -225,7 +208,7 @@ padding: 4px 6px;
 }
 
 #tableros li a:hover {
-background: var(--blanco);
+background: #ffffff;
 text-decoration: none;
 }
 
@@ -236,9 +219,9 @@ input[type="password"],
 textarea {
 font-family: inherit;
 font-size: 12px;
-color: var(--texto);
-background: var(--blanco);
-border: 1px solid var(--borde);
+color: #1d4f99;
+background: #ffffff;
+border: 1px solid #2f8de4;
 border-radius: 3px;
 padding: 4px 6px;
 }
@@ -253,7 +236,7 @@ input[type="text"]:focus,
 input[type="search"]:focus,
 input[type="password"]:focus,
 textarea:focus {
-outline: 2px solid var(--barra-titulo);
+outline: 2px solid #62bdfa;
 outline-offset: 0;
 }
 
@@ -264,9 +247,9 @@ font-size: 11px;
 button {
 font-family: inherit;
 font-size: 12px;
-color: var(--blanco);
+color: #ffffff;
 background: linear-gradient(#7ccbff, #3b9bec);
-border: 1px solid var(--borde);
+border: 1px solid #2f8de4;
 border-radius: 3px;
 padding: 4px 14px;
 cursor: pointer;
@@ -279,23 +262,23 @@ background: linear-gradient(#92d5ff, #52a9f2);
 
 button[type="reset"] {
 background: linear-gradient(#f2faff, #cfe8fb);
-color: var(--texto);
+color: #1d4f99;
 text-shadow: none;
 }
 
 /* ---------- Zona de CREAR ---------- */
 #crear {
-background: var(--fondo-post);
-border: 1px solid var(--borde);
+background: rgba(232, 246, 255, 0.88);
+border: 1px solid #2f8de4;
 border-radius: 4px;
-box-shadow: var(--sombra);
+box-shadow: 0 1px 4px rgba(30, 100, 190, 0.35);
 margin-bottom: 12px;
 overflow: hidden;
 }
 
 #crear summary {
-background: var(--barra-titulo);
-color: var(--blanco);
+background: #62bdfa;
+color: #ffffff;
 text-align: center;
 letter-spacing: 3px;
 padding: 5px;
@@ -321,7 +304,7 @@ margin: 8px 0;
 }
 
 #form-crear fieldset {
-border: 1px dotted var(--borde);
+border: 1px dotted #2f8de4;
 border-radius: 4px;
 padding: 6px 12px 8px;
 margin: 0;
@@ -338,10 +321,10 @@ margin-right: 14px;
 
 /* ---------- Feed y posts ---------- */
 #feed {
-background: var(--fondo-post);
-border: 1px solid var(--borde);
+background: rgba(232, 246, 255, 0.88);
+border: 1px solid #2f8de4;
 border-radius: 4px;
-box-shadow: var(--sombra);
+box-shadow: 0 1px 4px rgba(30, 100, 190, 0.35);
 overflow: hidden;
 }
 
@@ -373,10 +356,10 @@ width: 150px;
 height: 150px;
 object-fit: cover;
 background: transparent;
-border: 1px solid var(--borde);
+border: 1px solid #2f8de4;
 padding: 2px;
 font-size: 10px;
-color: var(--texto-claro);
+color: #4a7fc0;
 }
 
 .post-info h3 {
@@ -387,7 +370,7 @@ font-weight: bold;
 .post-meta {
 margin: 2px 0 8px;
 font-size: 11px;
-color: var(--texto-claro);
+color: #4a7fc0;
 }
 
 .post-meta strong {
@@ -401,7 +384,7 @@ margin: 0 0 8px;
 .post-respuestas {
 margin-left: 8px;
 font-size: 11px;
-color: var(--texto-claro);
+color: #4a7fc0;
 }
 
 /* ---------- Paginación ---------- */
@@ -409,10 +392,10 @@ color: var(--texto-claro);
 margin-top: 12px;
 padding: 6px;
 text-align: center;
-background: var(--fondo-post);
-border: 1px solid var(--borde);
+background: rgba(232, 246, 255, 0.88);
+border: 1px solid #2f8de4;
 border-radius: 4px;
-box-shadow: var(--sombra);
+box-shadow: 0 1px 4px rgba(30, 100, 190, 0.35);
 }
 
 #paginacion a {
@@ -447,29 +430,29 @@ Funciones dinámicas (JavaScript)
 [hidden] { display: none !important; }
 
 #calendario td.fuera   { opacity: 0.45; }
-#calendario td.hoy     { outline: 1px solid var(--borde); border-radius: 3px; font-weight: bold; }
+#calendario td.hoy     { outline: 1px solid #2f8de4; border-radius: 3px; font-weight: bold; }
 #calendario td a       { font-weight: bold; background: rgba(255, 255, 255, 0.6); }
-#calendario td.seleccionado a { background: var(--enlace-hover); color: var(--blanco); }
+#calendario td.seleccionado a { background: #e8458b; color: #ffffff; }
 
-#tableros li a.activo { background: var(--blanco); font-weight: bold; }
-#tableros li.vacio    { padding: 4px 6px; color: var(--texto-claro); }
+#tableros li a.activo { background: #ffffff; font-weight: bold; }
+#tableros li.vacio    { padding: 4px 6px; color: #4a7fc0; }
 
-.vacio { padding: 16px; text-align: center; color: var(--texto-claro); margin: 0; }
+.vacio { padding: 16px; text-align: center; color: #4a7fc0; margin: 0; }
 
 #filtro {
-background: var(--fondo-post);
-border: 1px solid var(--borde);
+background: rgba(232, 246, 255, 0.88);
+border: 1px solid #2f8de4;
 border-radius: 4px;
-box-shadow: var(--sombra);
+box-shadow: 0 1px 4px rgba(30, 100, 190, 0.35);
 padding: 6px 10px;
 margin-bottom: 12px;
 }
 
 #info-tablero {
-background: var(--fondo-post);
-border: 1px solid var(--borde);
+background: rgba(232, 246, 255, 0.88);
+border: 1px solid #2f8de4;
 border-radius: 4px;
-box-shadow: var(--sombra);
+box-shadow: 0 1px 4px rgba(30, 100, 190, 0.35);
 margin-bottom: 12px;
 overflow: hidden;
 text-align: center;
@@ -484,7 +467,7 @@ max-width: 100%;
 height: 100px;
 object-fit: cover;
 margin: 0 auto 10px;
-border: 2px solid var(--borde);
+border: 2px solid #2f8de4;
 background: transparent;
 }
 
@@ -492,23 +475,23 @@ background: transparent;
 font-size: 28px;
 font-weight: bold;
 letter-spacing: 0;
-color: var(--logo-sombra);
+color: #0a3f94;
 margin: 4px 0 6px;
 }
 
 .contenido { white-space: pre-wrap; word-wrap: break-word; margin: 0 0 8px; }
 
 .desplegable {
-background: var(--fondo-post);
-border: 1px solid var(--borde);
+background: rgba(232, 246, 255, 0.88);
+border: 1px solid #2f8de4;
 border-radius: 4px;
-box-shadow: var(--sombra);
+box-shadow: 0 1px 4px rgba(30, 100, 190, 0.35);
 margin-top: 12px;
 overflow: hidden;
 }
 .desplegable summary {
-background: var(--barra-titulo);
-color: var(--blanco);
+background: #62bdfa;
+color: #ffffff;
 text-align: center;
 letter-spacing: 3px;
 padding: 5px;
@@ -522,40 +505,40 @@ text-shadow: 0 1px 1px rgba(20, 90, 170, 0.6);
 #form-responder p { margin: 8px 0; }
 
 #hilo .post-completo {
-background: var(--fondo-post);
-border: 1px solid var(--borde);
+background: rgba(232, 246, 255, 0.88);
+border: 1px solid #2f8de4;
 border-radius: 4px;
-box-shadow: var(--sombra);
+box-shadow: 0 1px 4px rgba(30, 100, 190, 0.35);
 }
 #hilo .post-completo .post-thumb img {
 width: auto; height: auto; max-width: 300px; max-height: 300px; object-fit: contain;
 }
-#hilo .post-completo:hover { background: var(--fondo-post); }
+#hilo .post-completo:hover { background: rgba(232, 246, 255, 0.88); }
 
 .respuesta {
 display: flow-root;
 background: rgba(255, 255, 255, 0.55);
-border: 1px solid var(--borde-suave);
+border: 1px solid #7cc4f5;
 border-radius: 4px;
 margin: 8px 0 0 24px;
 padding: 8px 12px;
 }
 .respuesta img {
 float: left; margin: 0 10px 6px 0; max-width: 200px; max-height: 200px;
-border: 1px solid var(--borde); padding: 2px; background: transparent;
+border: 1px solid #2f8de4; padding: 2px; background: transparent;
 }
 
-#paginacion strong { margin: 0 4px; color: var(--enlace-hover); }
+#paginacion strong { margin: 0 4px; color: #e8458b; }
 
 #orden-tableros { text-align: center; margin-top: 0; margin-bottom: 6px; font-size: 11px; }
-#orden-tableros a.activo { font-weight: bold; text-decoration: underline; color: var(--enlace-hover); }
+#orden-tableros a.activo { font-weight: bold; text-decoration: underline; color: #e8458b; }
 
 .sub-titulo {
 margin: 0;
 padding: 8px 12px 0;
 font-size: 11px;
 letter-spacing: 2px;
-color: var(--texto-claro);
+color: #4a7fc0;
 }
 .tablero-resultado { padding: 6px 12px; }
 .tablero-resultado a { font-weight: bold; }
@@ -566,7 +549,7 @@ color: var(--texto-claro);
 .respuesta .acciones { margin: 4px 0 0; font-size: 11px; clear: both; }
 #responder-a {
 background: rgba(255, 255, 255, 0.6);
-border: 1px dotted var(--borde);
+border: 1px dotted #2f8de4;
 border-radius: 3px;
 padding: 4px 8px;
 }
@@ -575,7 +558,7 @@ padding: 4px 8px;
 Tokens, Borrado, Modo Admin y Mensajes Privados (MP)
 ===================================================== */
 .user-id {
-color: var(--texto-claro);
+color: #4a7fc0;
 font-family: monospace;
 font-size: 11px;
 margin-left: 4px;
@@ -616,12 +599,12 @@ width: 100%;
 font-size: 11px;
 font-weight: bold;
 margin: 6px 0 4px;
-color: var(--enlace);
+color: #1565c0;
 }
 
 .mp-item {
 background: rgba(255, 255, 255, 0.65);
-border: 1px dotted var(--borde);
+border: 1px dotted #2f8de4;
 border-radius: 3px;
 padding: 4px 6px;
 margin-bottom: 4px;
@@ -630,7 +613,7 @@ font-size: 11px;
 
 #mp-chat-box {
 margin-top: 8px;
-border-top: 1px solid var(--borde);
+border-top: 1px solid #2f8de4;
 padding-top: 6px;
 }
 
@@ -643,7 +626,7 @@ font-size: 11px;
 
 #mp-chat-mensajes {
 background: rgba(255, 255, 255, 0.85);
-border: 1px solid var(--borde);
+border: 1px solid #2f8de4;
 border-radius: 3px;
 height: 160px;
 overflow-y: auto;
