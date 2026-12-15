@@ -1,8 +1,8 @@
 /* =====================================================
-   DAITHONA - server.js (v2.1 Completo)
+   DAITHONA - server.js (v2.3 Completo)
    Backend permanente con PostgreSQL (Neon), cuentas
-   permanentes opcionales, modo invitado, perfiles
-   públicos, validación binaria de imágenes, privacidad,
+   permanentes verificadas por correo, rol admin seguro
+   vinculado a cuenta, perfiles públicos, privacidad,
    moderación y mensajes privados (MP).
    ===================================================== */
 
@@ -15,8 +15,9 @@ const path = require('path');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// La clave administrativa se lee exclusivamente desde variables de entorno
-const ADMIN_KEY = (process.env.ADMIN_KEY || '').trim();
+// Cuenta administradora configurada por correo verificado (o usuario) en variables de entorno
+const ADMIN_EMAIL = (process.env.ADMIN_EMAIL || '').trim().toLowerCase();
+const ADMIN_USERNAME = (process.env.ADMIN_USERNAME || '').trim().toLowerCase();
 const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
 const RESEND_FROM = (process.env.RESEND_FROM || 'Daithona <onboarding@resend.dev>').trim();
 
@@ -68,7 +69,7 @@ setInterval(() => {
 
 const limitadorPublicar = crearRateLimiter(60 * 1000, 12, 'Estás publicando demasiado rápido. Espera unos segundos.');
 const limitadorMP = crearRateLimiter(30 * 1000, 25, 'Demasiados mensajes seguidos. Espera un momento.');
-const limitadorAdmin = crearRateLimiter(60 * 1000, 8, 'Demasiados intentos. Espera 1 minuto.');
+const limitadorAuth = crearRateLimiter(60 * 1000, 8, 'Demasiados intentos. Espera 1 minuto.');
 
 // 3. Validación real de imágenes mediante Magic Bytes
 function detectarTipoImagenReal(buffer) {
@@ -122,6 +123,7 @@ async function inicializarBD() {
       username TEXT NOT NULL UNIQUE,
       username_lower TEXT NOT NULL UNIQUE,
       email TEXT,
+      es_admin BOOLEAN NOT NULL DEFAULT FALSE,
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
       user_id TEXT NOT NULL UNIQUE,
@@ -225,9 +227,23 @@ async function inicializarBD() {
 
   await pool.query(`ALTER TABLE mensajes_privados ADD COLUMN IF NOT EXISTS imagen TEXT`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS email TEXT`);
+  await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS es_admin BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`ALTER TABLE tableros ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE respuestas ADD COLUMN IF NOT EXISTS autor_username TEXT`);
+
+  if (ADMIN_EMAIL) {
+    await pool.query(
+      `UPDATE usuarios_registrados SET es_admin = TRUE WHERE LOWER(email) = $1 AND es_admin = FALSE`,
+      [ADMIN_EMAIL]
+    );
+  }
+  if (ADMIN_USERNAME) {
+    await pool.query(
+      `UPDATE usuarios_registrados SET es_admin = TRUE WHERE username_lower = $1 AND es_admin = FALSE`,
+      [ADMIN_USERNAME]
+    );
+  }
 
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_email_lower ON usuarios_registrados (LOWER(email)) WHERE email IS NOT NULL`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_posts_bump ON posts (bump DESC)`);
@@ -266,6 +282,14 @@ function hashearCodigo(emailLower, codigo) {
   return crypto.createHash('sha256').update(`daithona_code_${emailLower}_${codigo}`).digest('hex');
 }
 
+function esUsuarioAdmin(u) {
+  if (!u) return false;
+  if (Boolean(u.es_admin)) return true;
+  if (ADMIN_EMAIL && u.email && u.email.trim().toLowerCase() === ADMIN_EMAIL) return true;
+  if (ADMIN_USERNAME && u.username_lower && u.username_lower === ADMIN_USERNAME) return true;
+  return false;
+}
+
 async function enviarCorreoVerificacion(emailDestino, codigo) {
   if (!RESEND_API_KEY) {
     console.log(`[DAITHONA VERIFICACIÓN] Código para ${emailDestino}: ${codigo}`);
@@ -289,7 +313,28 @@ async function enviarCorreoVerificacion(emailDestino, codigo) {
   if (!respuesta.ok) {
     const detalle = await respuesta.text().catch(() => '');
     console.error('Error al enviar correo con Resend:', respuesta.status, detalle);
-    return { ok: false, sinConfigurar: false };
+
+    if (respuesta.status === 401) {
+      return {
+        ok: false,
+        sinConfigurar: false,
+        mensajeError: 'La clave RESEND_API_KEY en Render es inválida o fue revocada.'
+      };
+    }
+
+    if (respuesta.status === 403 && (detalle.includes('testing emails') || detalle.includes('verify a domain'))) {
+      return {
+        ok: false,
+        sinConfigurar: false,
+        mensajeError: 'Modo prueba de Resend: con onboarding@resend.dev solo puedes enviar códigos al mismo correo con el que creaste tu cuenta en Resend. Para enviar a otros correos, verifica un dominio propio en resend.com/domains.'
+      };
+    }
+
+    return {
+      ok: false,
+      sinConfigurar: false,
+      mensajeError: 'Resend no pudo enviar el correo. Revisa los logs en Render o verifica tu dominio.'
+    };
   }
 
   return { ok: true };
@@ -307,7 +352,7 @@ async function resolverActor(req) {
   const sessionToken = String(req.headers['x-session-token'] || '').trim();
   if (sessionToken) {
     const res = await pool.query(
-      `SELECT u.id, u.username, u.user_id, u.avatar, u.banner, u.bio, u.creado_en
+      `SELECT u.id, u.username, u.username_lower, u.email, u.es_admin, u.user_id, u.avatar, u.banner, u.bio, u.creado_en
        FROM sesiones_cuenta s
        JOIN usuarios_registrados u ON u.id = s.usuario_id
        WHERE s.token = $1`,
@@ -317,6 +362,7 @@ async function resolverActor(req) {
       const u = res.rows[0];
       return {
         esCuenta: true,
+        esAdmin: esUsuarioAdmin(u),
         cuentaId: u.id,
         username: u.username,
         userId: u.user_id,
@@ -335,6 +381,7 @@ async function resolverActor(req) {
 
   return {
     esCuenta: false,
+    esAdmin: false,
     cuentaId: null,
     username: null,
     userId: guestId,
@@ -344,16 +391,6 @@ async function resolverActor(req) {
     creadoEn: null,
     authToken: guestToken
   };
-}
-
-function esAdminValido(req) {
-  if (!ADMIN_KEY) return false;
-  const clave = String(req.headers['x-admin-key'] || '').trim();
-  if (!clave) return false;
-  const a = Buffer.from(clave, 'utf8');
-  const b = Buffer.from(ADMIN_KEY, 'utf8');
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
 }
 
 // 5. Middlewares de seguridad, JSON y archivos estáticos
@@ -369,28 +406,21 @@ app.use(express.json({ limit: '50kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.static(__dirname));
 
-// 6. Rutas de Administrador, Cuentas, Perfiles y Privacidad
-app.post('/api/admin/verificar', limitadorAdmin, (req, res) => {
-  if (!ADMIN_KEY) {
-    return res.status(503).json({
-      error: 'La variable ADMIN_KEY no está configurada en el servidor.'
-    });
-  }
-  if (esAdminValido(req)) return res.json({ ok: true });
-  return res.status(401).json({ error: 'Clave de administrador incorrecta.' });
-});
-
+// 6. Rutas de Administrador (vinculadas exclusivamente a cuenta verificada), Cuentas, Perfiles y Privacidad
 app.get('/api/admin/base-datos', async (req, res) => {
-  if (!esAdminValido(req)) {
-    return res.status(403).json({ error: 'Acceso denegado. Se requiere modo administrador.' });
-  }
   try {
+    const actor = await resolverActor(req);
+    if (!actor || !actor.esCuenta || !actor.esAdmin) {
+      return res.status(403).json({ error: 'Acceso denegado. Esta cuenta no tiene permisos de administrador.' });
+    }
+
     const [usuariosRes, tablerosRes, postsRes, statsRes] = await Promise.all([
       pool.query(`
         SELECT
           u.id,
           u.username,
           u.email,
+          u.es_admin,
           u.user_id,
           u.avatar,
           u.banner,
@@ -440,12 +470,17 @@ app.get('/api/admin/base-datos', async (req, res) => {
 });
 
 app.delete('/api/admin/usuarios/:id', async (req, res) => {
-  if (!esAdminValido(req)) {
-    return res.status(403).json({ error: 'Acceso denegado.' });
-  }
   try {
+    const actor = await resolverActor(req);
+    if (!actor || !actor.esCuenta || !actor.esAdmin) {
+      return res.status(403).json({ error: 'Acceso denegado.' });
+    }
+
     const id = parseInt(req.params.id, 10);
     if (!id) return res.status(400).json({ error: 'ID de usuario inválido.' });
+    if (id === actor.cuentaId) {
+      return res.status(400).json({ error: 'No puedes eliminar tu propia cuenta de administrador.' });
+    }
 
     const uRes = await pool.query('SELECT user_id, username_lower FROM usuarios_registrados WHERE id = $1', [id]);
     const u = uRes.rows[0];
@@ -466,7 +501,7 @@ app.delete('/api/admin/usuarios/:id', async (req, res) => {
   }
 });
 
-app.post('/api/auth/enviar-codigo', limitadorAdmin, async (req, res) => {
+app.post('/api/auth/enviar-codigo', limitadorAuth, async (req, res) => {
   try {
     const email = String(req.body.email || '').trim();
     if (!esEmailValido(email)) {
@@ -510,7 +545,9 @@ app.post('/api/auth/enviar-codigo', limitadorAdmin, async (req, res) => {
           error: 'El servidor aún no tiene configurada la variable RESEND_API_KEY en Render para enviar correos.'
         });
       }
-      return res.status(502).json({ error: 'No se pudo enviar el correo. Verifica la dirección e intenta nuevamente.' });
+      return res.status(502).json({
+        error: envio.mensajeError || 'No se pudo enviar el correo. Verifica la dirección e intenta nuevamente.'
+      });
     }
 
     res.json({ ok: true, mensaje: 'Código enviado a tu correo. Revisa tu bandeja de entrada o spam.' });
@@ -590,12 +627,16 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
       .digest('hex')
       .slice(0, 5);
     const creadoEn = new Date().toISOString();
+    const esAdminNuevo = Boolean(
+      (ADMIN_EMAIL && emailLower === ADMIN_EMAIL) ||
+      (ADMIN_USERNAME && username.toLowerCase() === ADMIN_USERNAME)
+    );
 
     const ins = await pool.query(
-      `INSERT INTO usuarios_registrados (username, username_lower, email, password_hash, password_salt, user_id, creado_en)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id, username, user_id, avatar, banner, bio, creado_en`,
-      [username, username.toLowerCase(), email, hash, salt, userId, creadoEn]
+      `INSERT INTO usuarios_registrados (username, username_lower, email, es_admin, password_hash, password_salt, user_id, creado_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING id, username, username_lower, email, es_admin, user_id, avatar, banner, bio, creado_en`,
+      [username, username.toLowerCase(), email, esAdminNuevo, hash, salt, userId, creadoEn]
     );
     const usuario = ins.rows[0];
 
@@ -615,7 +656,8 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
         avatar: usuario.avatar,
         banner: usuario.banner,
         bio: usuario.bio,
-        creadoEn: usuario.creado_en
+        creadoEn: usuario.creado_en,
+        esAdmin: esUsuarioAdmin(usuario)
       }
     });
   } catch (err) {
@@ -624,7 +666,7 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
   }
 });
 
-app.post('/api/auth/login', limitadorAdmin, async (req, res) => {
+app.post('/api/auth/login', limitadorAuth, async (req, res) => {
   try {
     const username = String(req.body.username || '').trim();
     const password = String(req.body.password || '');
@@ -656,7 +698,8 @@ app.post('/api/auth/login', limitadorAdmin, async (req, res) => {
         avatar: usuario.avatar,
         banner: usuario.banner,
         bio: usuario.bio,
-        creadoEn: usuario.creado_en
+        creadoEn: usuario.creado_en,
+        esAdmin: esUsuarioAdmin(usuario)
       }
     });
   } catch (err) {
@@ -720,7 +763,8 @@ app.post(
           avatar: nuevoAvatar,
           banner: nuevoBanner,
           bio,
-          creadoEn: actor.creadoEn
+          creadoEn: actor.creadoEn,
+          esAdmin: actor.esAdmin
         }
       });
     } catch (err) {
@@ -962,7 +1006,8 @@ app.delete('/api/tableros/:no', async (req, res) => {
     if (!tablero) return res.status(404).json({ error: 'El tablero no existe.' });
 
     const esAutor = actor && (tablero.autor_token === actor.authToken || tablero.autor_id === actor.userId);
-    if (!esAutor && !esAdminValido(req)) {
+    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
+    if (!esAutor && !esAdmin) {
       return res.status(403).json({ error: 'No tienes permiso para borrar este tablero.' });
     }
 
@@ -1040,7 +1085,8 @@ app.delete('/api/posts/:no', async (req, res) => {
     if (!post) return res.status(404).json({ error: 'La publicación no existe.' });
 
     const esAutor = actor && (post.autor_token === actor.authToken || post.autor_id === actor.userId);
-    if (!esAutor && !esAdminValido(req)) {
+    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
+    if (!esAutor && !esAdmin) {
       return res.status(403).json({ error: 'No tienes permiso para borrar esta publicación.' });
     }
 
@@ -1125,7 +1171,8 @@ app.delete('/api/respuestas/:no', async (req, res) => {
     if (!resp) return res.status(404).json({ error: 'El comentario no existe.' });
 
     const esAutor = actor && (resp.autor_token === actor.authToken || resp.autor_id === actor.userId);
-    if (!esAutor && !esAdminValido(req)) {
+    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
+    if (!esAutor && !esAdmin) {
       return res.status(403).json({ error: 'No tienes permiso para borrar este comentario.' });
     }
 
@@ -1190,7 +1237,8 @@ app.get('/api/mp/bandeja', async (req, res) => {
             avatar: actor.avatar,
             banner: actor.banner,
             bio: actor.bio,
-            creadoEn: actor.creadoEn
+            creadoEn: actor.creadoEn,
+            esAdmin: actor.esAdmin
           }
         : null,
       pendientes: pendRes.rows,
@@ -1442,7 +1490,7 @@ app.use((err, _req, res, _next) => {
 inicializarBD()
   .then(() => {
     app.listen(PORT, () => {
-      console.log(`Servidor de Daithona v2.1 corriendo en http://localhost:${PORT}`);
+      console.log(`Servidor de Daithona v2.3 corriendo en http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
