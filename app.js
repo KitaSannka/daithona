@@ -1,7 +1,8 @@
 /* =====================================================
-   DAITHONA - app.js (v2.5 Completo)
+   DAITHONA - app.js (v2.6 Completo)
    Navegación bajo calendario, buscador de usuarios para
-   agregar amigos, chats y privacidad de cuenta/solicitudes.
+   agregar amigos, chats, privacidad y roles de
+   administrador y moderador.
    ===================================================== */
 (function () {
   'use strict';
@@ -70,6 +71,14 @@
 
   function soyAdmin() {
     return Boolean(estado.cuenta && estado.cuenta.esAdmin);
+  }
+
+  function soyModerador() {
+    return Boolean(estado.cuenta && estado.cuenta.esModerador);
+  }
+
+  function soyStaff() {
+    return soyAdmin() || soyModerador();
   }
 
   function headersAuth(extra) {
@@ -232,8 +241,8 @@
         $('nav-admin-db').hidden = !soyAdmin();
       }
       if ($('tab-tipo-tablero')) {
-        $('tab-tipo-tablero').hidden = !Boolean(estado.cuenta);
-        if (!estado.cuenta && $('input-tipo') && $('input-tipo').value === 'tablero') {
+        $('tab-tipo-tablero').hidden = !soyStaff();
+        if (!soyStaff() && $('input-tipo') && $('input-tipo').value === 'tablero') {
           cambiarModoCreacion('post');
         }
       }
@@ -257,11 +266,11 @@
       var r = ruta();
       if (c) {
         $('nav-cuenta').href = '#perfil-' + encodeURIComponent(c.username);
-        $('nav-cuenta').textContent = '[ @' + c.username + ' ]';
+        $('nav-cuenta').textContent = '@' + c.username;
         $('nav-cuenta').className = (r.vista === 'perfil' && r.username && r.username.toLowerCase() === c.username.toLowerCase()) ? 'activo' : '';
       } else {
         $('nav-cuenta').href = '#acceso';
-        $('nav-cuenta').textContent = '[ cuenta ]';
+        $('nav-cuenta').textContent = 'cuenta';
         $('nav-cuenta').className = r.vista === 'acceso' ? 'activo' : '';
       }
     }
@@ -486,7 +495,7 @@
     if ($('nav-foro')) $('nav-foro').className = enListado ? 'activo' : '';
     if ($('nav-chats')) {
       var pend = estado.pendientes.length;
-      $('nav-chats').textContent = pend > 0 ? '[ chats (' + pend + ') ]' : '[ chats ]';
+      $('nav-chats').textContent = pend > 0 ? 'chats (' + pend + ')' : 'chats';
       $('nav-chats').className = enChats ? 'activo' : '';
     }
     if ($('nav-amigos')) {
@@ -495,6 +504,9 @@
     if ($('nav-admin-db')) {
       $('nav-admin-db').hidden = !soyAdmin();
       $('nav-admin-db').className = enAdminDb ? 'activo' : '';
+    }
+    if ($('tab-tipo-tablero')) {
+      $('tab-tipo-tablero').hidden = !soyStaff();
     }
 
     renderTableros(r);
@@ -556,9 +568,14 @@
         } else {
           cab.appendChild(el('span', { clase: 'sesion-avatar-fallback', texto: c.username.slice(0, 1).toUpperCase() }));
         }
+        var rolTexto = c.esAdmin
+          ? 'cuenta administradora'
+          : c.esModerador
+            ? 'cuenta moderadora'
+            : 'cuenta activa';
         var datosU = el('div', { clase: 'sesion-cuenta-textos' }, [
           el('a', { href: '#perfil-' + encodeURIComponent(c.username), clase: 'sesion-username', texto: '@' + c.username }),
-          el('span', { clase: 'sesion-rol-badge', texto: c.esAdmin ? 'cuenta administradora' : 'cuenta activa' })
+          el('span', { clase: 'sesion-rol-badge', texto: rolTexto })
         ]);
         cab.appendChild(datosU);
         boxCuenta.appendChild(cab);
@@ -585,7 +602,7 @@
           el('strong', { texto: 'invitado' })
         ]));
         boxCuenta.appendChild(el('div', { clase: 'sesion-cuenta-acciones' }, [
-          el('a', { href: '#acceso', clase: 'btn-sesion-cuenta', texto: '[ entrar / crear cuenta ]' })
+          el('a', { href: '#acceso', class: 'btn-sesion-cuenta', texto: '[ entrar / crear cuenta ]' })
         ]));
       }
     }
@@ -674,6 +691,11 @@
           texto: '@' + u.username
         })
       ];
+      if (u.es_admin) {
+        nombreLinea.push(el('span', { clase: 'badge-cuenta', texto: 'admin' }));
+      } else if (u.es_moderador) {
+        nombreLinea.push(el('span', { clase: 'badge-cuenta', texto: 'moderador' }));
+      }
       if (u.cuenta_privada) {
         nombreLinea.push(el('span', { clase: 'post-meta', texto: ' · cuenta privada' }));
       }
@@ -772,7 +794,13 @@
     var posts = estado.perfilData.posts || [];
 
     $('perfil-username').textContent = '@' + p.username;
-    $('perfil-badge-estado').textContent = p.cuenta_privada ? 'cuenta privada' : 'cuenta pública';
+    if (p.es_admin) {
+      $('perfil-badge-estado').textContent = p.cuenta_privada ? 'administrador · privada' : 'administrador';
+    } else if (p.es_moderador) {
+      $('perfil-badge-estado').textContent = p.cuenta_privada ? 'moderador · privada' : 'moderador';
+    } else {
+      $('perfil-badge-estado').textContent = p.cuenta_privada ? 'cuenta privada' : 'cuenta pública';
+    }
     $('perfil-fecha-registro').textContent = 'miembro desde ' + formatoFechaCompleta(p.creadoEn);
 
     if (p.contenido_oculto) {
@@ -957,7 +985,7 @@
     if (!estado.contactos.length) {
       conDiv.appendChild(el('p', {
         clase: 'vacio',
-        texto: 'todavía no tienes amigos agregados. entra a [ agregar amigos ] o haz clic en [ + agregar amigo ] en cualquier publicación.'
+        texto: 'todavía no tienes amigos agregados. entra a agregar amigos o haz clic en [ + agregar amigo ] en cualquier publicación.'
       }));
     } else {
       conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'amigos y chats activos:' }));
@@ -1181,7 +1209,7 @@
       });
       acciones.push(btnAdd);
     }
-    if (soyAdmin() || Boolean(t.es_mio)) {
+    if (soyStaff() || Boolean(t.es_mio)) {
       acciones.push(crearBotonBorrar('tablero', t.no));
     }
     cuerpo.appendChild(el('p', { clase: 'post-pie-acciones' }, acciones));
@@ -1290,7 +1318,7 @@
       acciones.push(btnCon);
     }
 
-    if (soyAdmin() || Boolean(p.es_mio)) {
+    if (soyStaff() || Boolean(p.es_mio)) {
       acciones.push(crearBotonBorrar('post', p.no));
     }
 
@@ -1465,7 +1493,7 @@
       });
       accionesOp.push(btnAddOp);
     }
-    if (esBitacora && (esMio || soyAdmin())) {
+    if (esBitacora && (esMio || soyStaff())) {
       var btnToggleCom = el('a', {
         href: '#',
         texto: p.permite_comentarios ? '[ desactivar comentarios ]' : '[ activar comentarios ]'
@@ -1476,7 +1504,7 @@
       });
       accionesOp.push(btnToggleCom);
     }
-    if (soyAdmin() || esMio) {
+    if (soyStaff() || esMio) {
       accionesOp.push(crearBotonBorrar('post', p.no));
     }
 
@@ -1488,7 +1516,7 @@
     ]));
     cont.appendChild(art);
 
-    // Entregas continuas del autor (hilo de bitácora)
+    // Entregas continuas del autor (hilo de blog)
     var entCont = $('bitacora-entregas-lista');
     var entregas = p.entregas || [];
     entCont.innerHTML = '';
@@ -1502,7 +1530,7 @@
           ' · no.' + ent.no
         ]);
         var cabHijos = [cabIzq];
-        if (esMio || soyAdmin()) {
+        if (esMio || soyStaff()) {
           var btnDelEnt = el('a', { href: '#', clase: 'btn-borrar', texto: '[ borrar ]' });
           btnDelEnt.addEventListener('click', function (e) {
             e.preventDefault();
@@ -1537,7 +1565,7 @@
       });
     }
 
-    // Formulario exclusivo del autor para seguir escribiendo la bitácora
+    // Formulario exclusivo del autor para seguir escribiendo el blog
     if ($('continuar-bitacora')) {
       $('continuar-bitacora').hidden = !(esBitacora && esMio);
     }
@@ -1586,7 +1614,7 @@
         });
         accionesResp.push(btnAddR);
       }
-      if (soyAdmin() || Boolean(x.es_mio)) {
+      if (soyStaff() || Boolean(x.es_mio)) {
         accionesResp.push(crearBotonBorrar('respuesta', x.no, p.no));
       }
 
@@ -1683,7 +1711,7 @@
     if (estado.adminDbTab === 'usuarios') {
       var usuarios = (estado.adminDbData.usuarios || []).filter(function (u) {
         if (!q) return true;
-        var blob = [u.id, u.username, u.email || '', u.user_id, u.bio || ''].join(' ').toLowerCase();
+        var blob = [u.id, u.username, u.email || '', u.user_id, u.bio || '', u.es_moderador ? 'moderador' : ''].join(' ').toLowerCase();
         return blob.indexOf(q) >= 0;
       });
 
@@ -1699,6 +1727,12 @@
           ? el('img', { src: u.avatar, alt: u.username, clase: 'sesion-avatar' })
           : el('span', { clase: 'sesion-avatar-fallback', texto: u.username.slice(0, 1).toUpperCase() });
 
+        var badgeRol = u.es_admin
+          ? el('span', { clase: 'badge-cuenta', texto: ' admin' })
+          : u.es_moderador
+            ? el('span', { clase: 'badge-cuenta', texto: ' moderador' })
+            : '';
+
         var cab = el('div', { clase: 'admin-usuario-cab' }, [
           av,
           el('div', { clase: 'admin-usuario-titulos' }, [
@@ -1708,7 +1742,7 @@
                 clase: 'admin-usuario-nombre',
                 texto: '@' + u.username
               }),
-              u.es_admin ? el('span', { clase: 'badge-cuenta', texto: ' admin' }) : '',
+              badgeRol,
               el('span', { clase: 'post-meta', texto: ' · db #' + u.id + ' · id #' + u.user_id })
             ]),
             el('div', {
@@ -1744,6 +1778,35 @@
         }
 
         if (!u.es_admin) {
+          var btnMod = el('a', {
+            href: '#',
+            clase: u.es_moderador ? 'btn-borrar' : 'btn-conectar',
+            texto: u.es_moderador ? '[ quitar moderador ]' : '[ hacer moderador ]'
+          });
+          btnMod.addEventListener('click', async function (e) {
+            e.preventDefault();
+            var nuevoEstadoMod = !u.es_moderador;
+            var modRes = await fetch('/api/admin/usuarios/' + u.id + '/moderador', {
+              method: 'POST',
+              headers: headersAuth({ 'Content-Type': 'application/json' }),
+              body: JSON.stringify({ esModerador: nuevoEstadoMod })
+            });
+            var modData = await modRes.json();
+            if (modRes.ok) {
+              mostrarAviso(
+                $('vista-admin-db'),
+                nuevoEstadoMod
+                  ? '@' + u.username + ' ahora es moderador.'
+                  : 'se quitó el rol de moderador a @' + u.username + '.',
+                false
+              );
+              cargarBaseDatosAdmin();
+            } else {
+              mostrarAviso($('vista-admin-db'), modData.error || 'no se pudo cambiar el rol.', true);
+            }
+          });
+          acciones.push(btnMod);
+
           var btnDelUser = el('a', { href: '#', clase: 'btn-borrar', texto: '[ eliminar cuenta ]' });
           btnDelUser.addEventListener('click', async function (e) {
             e.preventDefault();
@@ -2491,8 +2554,8 @@
   }
   if ($('tab-tipo-tablero')) {
     $('tab-tipo-tablero').addEventListener('click', function () {
-      if (!estado.cuenta) {
-        mostrarAviso($('crear'), 'necesitas iniciar sesión con una cuenta verificada para crear tableros.', true);
+      if (!soyStaff()) {
+        mostrarAviso($('crear'), 'solo los administradores y moderadores pueden crear tableros.', true);
         return;
       }
       cambiarModoCreacion('tablero');
@@ -2513,7 +2576,7 @@
   configurarPreviewArchivo('r', $('r-imagen'), $('r-preview-box'), $('r-preview-img'), $('r-quitar-img'), $('responder'));
   configurarPreviewArchivo('b', $('b-imagen'), $('b-preview-box'), $('b-preview-img'), $('b-quitar-img'), $('continuar-bitacora'));
 
-  // Crear post, bitácora o tablero
+  // Crear post, blog o tablero
   $('form-crear').addEventListener('submit', async function (e) {
     e.preventDefault();
     var f = e.target;
