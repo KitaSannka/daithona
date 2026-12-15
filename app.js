@@ -1,5 +1,5 @@
 /* =====================================================
-   DAITHONA - app.js (v2.1 Completo)
+   DAITHONA - app.js (v2.2 Completo)
    Cuentas permanentes opcionales, modo invitado, perfiles
    públicos con banner/avatar/posteos, privacidad,
    moderación y chats privados sin bloqueos.
@@ -235,6 +235,18 @@
     }
     if ($('campo-nombre-responder')) {
       $('campo-nombre-responder').hidden = Boolean(c);
+    }
+    if ($('nav-cuenta')) {
+      var r = ruta();
+      if (c) {
+        $('nav-cuenta').href = '#perfil-' + c.username;
+        $('nav-cuenta').textContent = '[ @' + c.username + ' ]';
+        $('nav-cuenta').className = (r.vista === 'perfil' && r.username && r.username.toLowerCase() === c.username.toLowerCase()) ? 'activo' : '';
+      } else {
+        $('nav-cuenta').href = '#acceso';
+        $('nav-cuenta').textContent = '[ cuenta ]';
+        $('nav-cuenta').className = r.vista === 'acceso' ? 'activo' : '';
+      }
     }
   }
 
