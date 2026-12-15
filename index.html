@@ -7,28 +7,19 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="estilos.css?v=14">
+  <link rel="stylesheet" href="estilos.css?v=15">
 </head>
 <body>
 
-  <!-- ========== CABECERA COMPACTA CON NAVEGACIÓN RÁPIDA ========== -->
+  <!-- ========== CABECERA: LOGO SOLO AL CENTRO ========== -->
   <header id="cabecera">
     <a href="#" id="logo" aria-label="Inicio de Daithona">daithona</a>
-    <nav id="nav-principal" aria-label="Navegación principal">
-      <a href="#" id="nav-foro" class="activo">[ foro ]</a>
-      <a href="#" id="nav-crear">[ + crear ]</a>
-      <a href="#chats" id="nav-chats">[ chats ]</a>
-      <a href="#acceso" id="nav-cuenta">[ cuenta ]</a>
-      <a href="#admin-db" id="nav-admin-db" hidden>[ base de datos ]</a>
-      <a href="#tableros" class="solo-movil">[ tableros ]</a>
-      <a href="#panel-usuario" class="solo-movil">[ sesión ]</a>
-    </nav>
   </header>
 
   <div id="contenedor">
 
-    <!-- ========== IZQUIERDA: BÚSQUEDA + CALENDARIO ========== -->
-    <aside id="columna-izquierda" aria-label="Herramientas de búsqueda y fecha">
+    <!-- ========== IZQUIERDA: BÚSQUEDA + CALENDARIO + NAVEGACIÓN ========== -->
+    <aside id="columna-izquierda" aria-label="Herramientas, fecha y navegación">
       <section id="busqueda">
         <h2>buscar</h2>
         <form id="form-busqueda">
@@ -64,20 +55,33 @@
           <a href="#" id="cal-siguiente">sig &gt;</a>
         </p>
       </section>
+
+      <!-- Navegación principal debajo del calendario -->
+      <section id="menu-lateral" aria-label="Navegación principal">
+        <h2>navegación</h2>
+        <nav id="nav-principal">
+          <a href="#" id="nav-foro" class="activo">[ foro ]</a>
+          <a href="#" id="nav-crear">[ + crear ]</a>
+          <a href="#chats" id="nav-chats">[ chats ]</a>
+          <a href="#amigos" id="nav-amigos">[ agregar amigos ]</a>
+          <a href="#acceso" id="nav-cuenta">[ cuenta ]</a>
+          <a href="#admin-db" id="nav-admin-db" hidden>[ base de datos ]</a>
+        </nav>
+      </section>
     </aside>
 
     <!-- ========== CENTRO: CONTENIDO PRINCIPAL ========== -->
     <main id="centro">
 
-      <!-- 1. Pestaña dedicada de Chats Privados y Solicitudes (#chats) -->
-      <section id="vista-chats" hidden aria-label="Mensajes privados">
+      <!-- 1. Pestaña dedicada de Chats y Solicitudes (#chats) -->
+      <section id="vista-chats" hidden aria-label="Chats con amigos">
         <div class="barra-superior-vista">
           <a href="#" id="volver-desde-chats">&lt; volver al foro</a>
-          <span class="vista-etiqueta">bandeja privada</span>
+          <a href="#amigos">[ + agregar amigos ]</a>
         </div>
 
         <div class="panel-centro-caja">
-          <h2>solicitudes y conversaciones</h2>
+          <h2>solicitudes de amistad y chats</h2>
           <div class="chats-bandeja-cuerpo">
             <div id="mp-solicitudes"></div>
             <div id="mp-contactos"></div>
@@ -85,9 +89,9 @@
         </div>
 
         <div id="mp-chat-box" hidden>
-          <h2 id="mp-chat-titulo">chat privado</h2>
+          <h2 id="mp-chat-titulo">chat</h2>
           <div class="mp-chat-acciones-top">
-            <a href="#" id="mp-eliminar-contacto" class="btn-borrar">[ eliminar contacto ]</a>
+            <a href="#" id="mp-eliminar-contacto" class="btn-borrar">[ eliminar amigo ]</a>
             <a href="#" id="mp-cerrar-chat">[ cerrar conversación ]</a>
           </div>
           <div id="mp-chat-mensajes" aria-live="polite"></div>
@@ -97,7 +101,7 @@
               <span id="mp-preview-nombre"></span>
               <a href="#" id="mp-quitar-imagen" class="btn-borrar">[ quitar ]</a>
             </div>
-            <textarea id="mp-input" maxlength="500" rows="2" placeholder="escribe un mensaje (enter para enviar, shift+enter salto de línea)..." aria-label="Mensaje privado"></textarea>
+            <textarea id="mp-input" maxlength="500" rows="2" placeholder="escribe un mensaje (enter para enviar, shift+enter salto de línea)..." aria-label="Mensaje de chat"></textarea>
             <div class="mp-form-pie">
               <div class="mp-form-izq">
                 <input type="file" id="mp-imagen" accept="image/jpeg,image/png,image/webp,image/gif" hidden>
@@ -107,6 +111,25 @@
               <button type="submit" id="mp-btn-enviar">enviar</button>
             </div>
           </form>
+        </div>
+      </section>
+
+      <!-- 1A. Buscador de Usuarios para Agregar Amigos (#amigos) -->
+      <section id="vista-amigos" hidden aria-label="Buscar usuarios y agregar amigos">
+        <div class="barra-superior-vista">
+          <a href="#" id="volver-desde-amigos">&lt; volver al foro</a>
+          <a href="#chats">[ ver chats ]</a>
+        </div>
+
+        <div class="panel-centro-caja">
+          <h2>buscar usuarios y agregar amigos</h2>
+          <div class="amigos-cuerpo">
+            <form id="form-buscar-usuarios" class="amigos-buscador-fila">
+              <input type="text" id="input-buscar-usuario" placeholder="escribe el @usuario que quieres agregar..." autocomplete="off">
+              <button type="submit">buscar</button>
+            </form>
+            <div id="lista-resultados-usuarios"></div>
+          </div>
         </div>
       </section>
 
@@ -129,7 +152,7 @@
             <div class="perfil-datos">
               <div class="perfil-nombre-fila">
                 <h2 id="perfil-username">@usuario</h2>
-                <span class="badge-cuenta">cuenta verificada</span>
+                <span id="perfil-badge-estado" class="badge-cuenta">cuenta verificada</span>
               </div>
               <p id="perfil-fecha-registro" class="post-meta"></p>
               <p id="perfil-bio" class="contenido"></p>
@@ -385,7 +408,7 @@
         <ul id="lista-tableros"></ul>
       </section>
 
-      <!-- Panel ordenado de sesión y privacidad -->
+      <!-- Panel limpio de sesión y privacidad -->
       <section id="panel-usuario">
         <h2>tu sesión</h2>
 
@@ -403,13 +426,14 @@
           <a href="#" id="toggle-ver-id">[ ver ]</a>
         </div>
 
-        <div class="sesion-accion-principal">
-          <a href="#chats" id="link-chats" class="btn-sesion-chats">[ chats privados ]</a>
+        <div class="sesion-fila">
+          <span id="estado-solicitudes-texto">solicitudes amistad: sí</span>
+          <a href="#" id="toggle-solicitudes">[ bloquear ]</a>
         </div>
 
-        <div class="sesion-fila">
-          <span id="estado-privacidad-texto">solicitudes mp: activas</span>
-          <a href="#" id="toggle-privacidad">[ ocultar ]</a>
+        <div class="sesion-fila" id="fila-cuenta-privada">
+          <span id="estado-privada-texto">cuenta: pública</span>
+          <a href="#" id="toggle-cuenta-privada">[ privar ]</a>
         </div>
 
         <!-- Visible únicamente cuando inicias sesión con tu cuenta administradora -->
@@ -431,6 +455,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=14"></script>
+  <script src="app.js?v=15"></script>
 </body>
 </html>
