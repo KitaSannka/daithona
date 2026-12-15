@@ -1,8 +1,8 @@
 /* =====================================================
 DAITHONA - estilos.css (v2.6 Completo)
-Estética Frutiger Aero / 2chan clásico, paleta 100%
-celeste y blanca, navegación lateral bajo calendario,
-ayuda FAQ, perfiles, bitácoras y chats.
+Estética Frutiger Aero / 2chan con logo 3D brillante,
+blogs con continuaciones, tableros, perfiles públicos,
+buscador de amigos, chats privados y panel de admin.
 ===================================================== */
 
 :root {
@@ -13,16 +13,16 @@ ayuda FAQ, perfiles, bitácoras y chats.
 --azul-enlace: #1659b5;
 --azul-texto: #13355e;
 --azul-texto-suave: #3d6ea8;
---rosa-acento: #0d6efd;
---rosa-oscuro: #0a4eb5;
+--rosa-acento: #e8458b;
+--rosa-oscuro: #c4276b;
 --verde-positivo: #1b8747;
---rojo-peligro: #2774c4;
+--rojo-peligro: #c62828;
 
---panel-lateral-bg: rgba(158, 212, 253, 0.78);
---panel-central-bg: rgba(238, 248, 255, 0.90);
---superficie-blanca: rgba(255, 255, 255, 0.88);
+--panel-lateral-bg: rgba(158, 212, 253, 0.80);
+--panel-central-bg: rgba(238, 248, 255, 0.92);
+--superficie-blanca: rgba(255, 255, 255, 0.90);
 --burbuja-mia: #dcf4ff;
---burbuja-otro: rgba(246, 251, 255, 0.95);
+--burbuja-otro: rgba(246, 251, 255, 0.96);
 
 --radio: 4px;
 --radio-chico: 3px;
@@ -49,15 +49,24 @@ font-family: Verdana, Geneva, Tahoma, sans-serif;
 font-size: 12px;
 line-height: 1.48;
 color: var(--azul-texto);
-background: var(--cielo-base) url("fondo.png") center top / cover fixed no-repeat;
 min-height: 100vh;
-padding: 10px 14px 32px;
+padding: 10px 14px 36px;
+background-color: var(--cielo-base);
+background-image:
+url('fondo.png'),
+radial-gradient(ellipse 380px 130px at 18% 14%, rgba(255, 255, 255, 0.72) 0%, rgba(255, 255, 255, 0) 70%),
+radial-gradient(ellipse 460px 150px at 78% 20%, rgba(255, 255, 255, 0.68) 0%, rgba(255, 255, 255, 0) 72%),
+radial-gradient(ellipse 520px 170px at 45% 42%, rgba(255, 255, 255, 0.60) 0%, rgba(255, 255, 255, 0) 75%),
+linear-gradient(180deg, #5da7eb 0%, #86c3f5 52%, #b5dcfa 100%);
+background-size: cover, auto, auto, auto, auto;
+background-position: center top, 0 0, 0 0, 0 0, 0 0;
+background-attachment: fixed;
 }
 
 a {
 color: var(--azul-enlace);
 text-decoration: none;
-transition: color 0.12s ease, background-color 0.12s ease;
+transition: color 0.12s ease;
 }
 
 a:hover {
@@ -83,29 +92,31 @@ border-top: 1px dotted #7bb8ee;
 margin: 10px 0;
 }
 
-/* ---------- Cabecera Superior (Solo el Logo centrado) ---------- */
+/* ---------- Cabecera y Logo Azul 3D ---------- */
 #cabecera {
 text-align: center;
-margin: 2px auto 12px;
+margin: 4px auto 14px;
 max-width: 1120px;
 }
 
 #logo {
 font-family: 'Baloo 2', 'Arial Rounded MT Bold', sans-serif;
-font-size: 40px;
+font-size: 42px;
 font-weight: 800;
-color: #1976d2;
+color: #1c96ff;
 letter-spacing: -1px;
 text-decoration: none;
 text-shadow:
-0 2px 0 #0d47a1,
-0 3px 8px rgba(10, 50, 110, 0.35);
+1px 1px 0 #104e9b,
+2px 2px 0 #104e9b,
+3px 3px 0 #0d4082,
+0 4px 10px rgba(10, 50, 110, 0.35);
 display: inline-block;
 line-height: 1;
 }
 
 #logo:hover {
-color: #2196f3;
+color: #38a5ff;
 text-decoration: none;
 }
 
@@ -113,90 +124,34 @@ text-decoration: none;
 #nav-principal {
 display: flex;
 flex-direction: column;
-gap: 5px;
+gap: 4px;
 padding: 0 10px;
+font-size: 11px;
 }
 
 #nav-principal a {
 display: block;
-text-align: center;
-padding: 5px 8px;
+padding: 4px 8px;
 background: var(--superficie-blanca);
-border: 1px solid #7abdf2;
+border: 1px solid var(--azul-borde-suave);
 border-radius: var(--radio-chico);
-font-size: 11px;
+text-align: center;
 font-weight: bold;
-color: var(--azul-enlace);
 }
 
 #nav-principal a:hover {
+border-color: var(--rosa-acento);
 background: #ffffff;
-border-color: var(--azul-borde);
-color: var(--azul-texto);
 text-decoration: none;
 }
 
 #nav-principal a.activo {
-background: linear-gradient(180deg, #6cc4ff 0%, #2f8de4 100%);
-border-color: #1d6ec2;
-color: #ffffff;
-text-shadow: 0 1px 1px rgba(15, 70, 140, 0.45);
-}
-
-/* ---------- Apartado de Ayuda (Debajo de Navegación) ---------- */
-.ayuda-lista {
-padding: 0 10px;
-display: flex;
-flex-direction: column;
-gap: 5px;
-}
-
-.faq-item {
-background: var(--superficie-blanca);
-border: 1px solid #7abdf2;
-border-radius: var(--radio-chico);
-overflow: hidden;
-}
-
-.faq-item summary {
-padding: 5px 7px;
-font-size: 11px;
-font-weight: bold;
-color: var(--azul-enlace);
-cursor: pointer;
-list-style: none;
-line-height: 1.35;
-}
-
-.faq-item summary::-webkit-details-marker {
-display: none;
-}
-
-.faq-item summary::before {
-content: "+ ";
+border-color: var(--rosa-acento);
+background: rgba(255, 240, 247, 0.96);
 color: var(--rosa-acento);
-font-weight: bold;
 }
 
-.faq-item[open] summary {
-background: rgba(215, 239, 255, 0.92);
-border-bottom: 1px dotted #7abdf2;
-color: var(--azul-texto);
-}
-
-.faq-item[open] summary::before {
-content: "− ";
-}
-
-.faq-item p {
-padding: 6px 8px 7px;
-margin-bottom: 0;
-font-size: 11px;
-line-height: 1.42;
-color: var(--azul-texto);
-}
-
-/* ---------- Distribución de 3 Columnas ---------- */
+/* ---------- Distribución Principal de 3 Columnas ---------- */
 #contenedor {
 max-width: 1120px;
 margin: 0 auto;
@@ -216,9 +171,9 @@ min-width: 0;
 min-width: 0;
 }
 
-/* ---------- Paneles Laterales y Centrales ---------- */
-#calendario,
+/* ---------- Cajas y Encabezados con Onda Frutiger ---------- */
 #busqueda,
+#calendario,
 #menu-lateral,
 #ayuda-lateral,
 #tableros,
@@ -246,22 +201,18 @@ margin-bottom: 12px;
 overflow: hidden;
 }
 
-/* Encabezados con borde festoneado estilo 2chan */
-#calendario h2,
 #busqueda h2,
+#calendario h2,
 #menu-lateral h2,
 #ayuda-lateral h2,
 #tableros h2,
 #panel-usuario h2,
 #feed > h2,
 .panel-centro-caja > h2,
-#mp-chat-box > h2 {
+#mp-chat-box > h2,
+#info-tablero h2 {
 background-color: var(--azul-header);
-background-image: radial-gradient(
-circle at 6px 100%,
-rgba(238, 248, 255, 0.88) 3px,
-transparent 3.5px
-);
+background-image: radial-gradient(circle at 6px 100%, rgba(238, 248, 255, 0.88) 3px, transparent 3.5px);
 background-size: 12px 6px;
 background-repeat: repeat-x;
 background-position: bottom;
@@ -277,8 +228,8 @@ margin-bottom: 8px;
 
 /* ---------- Controles de Formulario ---------- */
 input[type="text"],
-input[type="email"],
 input[type="password"],
+input[type="email"],
 textarea,
 select {
 width: 100%;
@@ -289,19 +240,20 @@ background: #ffffff;
 border: 1px solid #4ba0e8;
 border-radius: var(--radio-chico);
 padding: 5px 7px;
+outline: none;
 }
 
 input[type="text"]:focus,
-input[type="email"]:focus,
 input[type="password"]:focus,
+input[type="email"]:focus,
 textarea:focus,
 select:focus {
-outline: none;
-border-color: var(--azul-borde);
-box-shadow: 0 0 0 2px rgba(47, 141, 228, 0.22);
+border-color: var(--rosa-acento);
+box-shadow: 0 0 0 2px rgba(232, 69, 139, 0.14);
 }
 
 input[type="file"] {
+font-family: inherit;
 font-size: 11px;
 color: var(--azul-texto);
 }
@@ -317,6 +269,7 @@ border-radius: var(--radio-chico);
 padding: 5px 12px;
 cursor: pointer;
 text-shadow: 0 1px 1px rgba(15, 70, 140, 0.5);
+transition: filter 0.12s ease;
 }
 
 button:hover:not(:disabled) {
@@ -325,14 +278,32 @@ filter: brightness(1.06);
 
 button:disabled {
 opacity: 0.65;
-cursor: wait;
+cursor: not-allowed;
 }
 
 .btn-ancho {
 width: 100%;
 }
 
-/* ---------- Columna Izquierda: Búsqueda y Calendario ---------- */
+.btn-secundario {
+background: linear-gradient(180deg, #ffffff 0%, #e4f2ff 100%);
+color: var(--azul-enlace);
+border: 1px solid #7abdf2;
+text-shadow: none;
+}
+
+.btn-borrar {
+color: var(--rojo-peligro);
+font-size: 11px;
+}
+
+.btn-conectar {
+color: var(--verde-positivo);
+font-size: 11px;
+font-weight: bold;
+}
+
+/* ---------- Columna Izquierda: Búsqueda, Calendario, Ayuda ---------- */
 #form-busqueda {
 padding: 0 10px;
 }
@@ -341,6 +312,8 @@ padding: 0 10px;
 display: block;
 margin-bottom: 4px;
 font-size: 11px;
+font-weight: bold;
+color: #16447a;
 }
 
 .campo-busqueda-grupo {
@@ -363,11 +336,6 @@ color: var(--azul-texto-suave);
 text-shadow: none;
 padding: 2px 5px;
 font-size: 14px;
-line-height: 1;
-}
-
-#btn-limpiar-q:hover {
-color: var(--azul-enlace);
 }
 
 #cal-titulo {
@@ -375,6 +343,7 @@ text-align: center;
 font-weight: bold;
 margin-bottom: 6px;
 color: #123c73;
+text-transform: lowercase;
 }
 
 #cal-tabla {
@@ -420,6 +389,7 @@ color: #ffffff;
 #cal-tabla td a {
 font-weight: bold;
 text-decoration: underline;
+color: var(--azul-enlace);
 }
 
 #cal-nav {
@@ -428,15 +398,81 @@ font-size: 10px;
 margin-bottom: 0;
 }
 
-/* ---------- Centro: Caja de Creación ---------- */
-#crear summary,
-#continuar-bitacora summary {
+/* Ayuda / Preguntas Frecuentes */
+.ayuda-lista {
+padding: 0 10px;
+display: flex;
+flex-direction: column;
+gap: 5px;
+}
+
+.faq-item {
+background: var(--superficie-blanca);
+border: 1px solid var(--azul-borde-suave);
+border-radius: var(--radio-chico);
+padding: 4px 7px;
+font-size: 11px;
+}
+
+.faq-item summary {
+font-weight: bold;
+color: var(--azul-enlace);
+cursor: pointer;
+list-style: none;
+}
+
+.faq-item summary::-webkit-details-marker {
+display: none;
+}
+
+.faq-item summary::before {
+content: '+ ';
+color: var(--rosa-acento);
+}
+
+.faq-item[open] summary::before {
+content: '− ';
+}
+
+.faq-item p {
+margin: 5px 0 2px;
+color: var(--azul-texto);
+line-height: 1.4;
+}
+
+/* ---------- Barra Superior de Sub-vistas ---------- */
+.barra-superior-vista {
+background: var(--panel-central-bg);
+border: 1px solid var(--azul-borde);
+border-radius: var(--radio);
+box-shadow: var(--sombra-panel);
+padding: 6px 12px;
+margin-bottom: 10px;
+display: flex;
+justify-content: space-between;
+align-items: center;
+font-size: 11px;
+}
+
+#hilo .barra-superior-vista {
+background: transparent;
+border: 0;
+border-bottom: 1px dotted #7abdf2;
+border-radius: 0;
+box-shadow: none;
+padding: 0 0 6px;
+margin-bottom: 10px;
+}
+
+.vista-etiqueta {
+color: var(--azul-texto-suave);
+font-weight: bold;
+}
+
+/* ---------- Formulario de Creación (Post / Blog / Tablero) ---------- */
+#crear summary {
 background-color: var(--azul-header);
-background-image: radial-gradient(
-circle at 6px 100%,
-rgba(238, 248, 255, 0.88) 3px,
-transparent 3.5px
-);
+background-image: radial-gradient(circle at 6px 100%, rgba(238, 248, 255, 0.88) 3px, transparent 3.5px);
 background-size: 12px 6px;
 background-repeat: repeat-x;
 background-position: bottom;
@@ -451,25 +487,16 @@ cursor: pointer;
 list-style: none;
 }
 
-#crear summary::-webkit-details-marker,
-#continuar-bitacora summary::-webkit-details-marker {
+#crear summary::-webkit-details-marker {
 display: none;
 }
 
-#continuar-bitacora {
-background: var(--panel-central-bg);
-border: 1px solid var(--azul-borde);
-border-radius: var(--radio);
-margin: 12px 0;
-overflow: hidden;
-}
-
-#form-crear,
-#form-continuar-bitacora {
+#form-crear {
 padding: 10px 12px 12px;
 }
 
-#tipo-creacion {
+#tipo-creacion,
+.acceso-tabs {
 display: flex;
 flex-wrap: wrap;
 gap: 6px;
@@ -479,7 +506,7 @@ padding-bottom: 8px;
 }
 
 .tab-creacion {
-background: rgba(255, 255, 255, 0.85);
+background: rgba(255, 255, 255, 0.88);
 color: var(--azul-enlace);
 border: 1px solid #7abdf2;
 text-shadow: none;
@@ -487,10 +514,9 @@ padding: 4px 12px;
 }
 
 .tab-creacion.activo {
-background: linear-gradient(180deg, #6cc4ff 0%, #2f8de4 100%);
+background: var(--rosa-acento);
 color: #ffffff;
-border-color: #1d6ec2;
-text-shadow: 0 1px 1px rgba(15, 70, 140, 0.45);
+border-color: var(--rosa-oscuro);
 }
 
 .form-fila-doble {
@@ -500,17 +526,11 @@ gap: 10px;
 margin-bottom: 8px;
 }
 
-.bitacora-opcion-box {
-background: var(--superficie-blanca);
-border: 1px solid #7abdf2;
-border-radius: var(--radio-chico);
-padding: 6px 10px;
-margin-bottom: 10px;
-}
-
 #form-crear label,
+#form-responder label,
 #form-continuar-bitacora label,
-#form-responder label {
+#form-editar-perfil label,
+#form-auth label {
 display: block;
 margin-bottom: 8px;
 font-size: 11px;
@@ -525,11 +545,36 @@ margin-bottom: 0;
 #form-crear input[type="text"],
 #form-crear textarea,
 #form-crear select,
-#form-continuar-bitacora textarea,
 #form-responder input[type="text"],
-#form-responder textarea {
+#form-responder textarea,
+#form-continuar-bitacora textarea,
+#form-editar-perfil textarea,
+#form-auth input {
 margin-top: 3px;
 font-weight: normal;
+}
+
+.bitacora-opcion-box {
+background: rgba(255, 255, 255, 0.72);
+border: 1px dotted #6ab2ee;
+border-radius: var(--radio-chico);
+padding: 6px 9px;
+margin-bottom: 8px;
+}
+
+.check-inline {
+display: inline-flex !important;
+align-items: center;
+gap: 6px;
+font-weight: normal !important;
+margin-top: 4px;
+margin-bottom: 0 !important;
+cursor: pointer;
+}
+
+.check-inline input[type="checkbox"] {
+width: auto;
+margin: 0;
 }
 
 .campo-ayuda {
@@ -547,9 +592,6 @@ font-size: 11px;
 }
 
 .campo-archivo label {
-display: block;
-font-weight: bold;
-color: #16447a;
 margin-bottom: 4px;
 }
 
@@ -568,7 +610,7 @@ gap: 10px;
 max-width: 64px;
 max-height: 64px;
 border: 1px solid var(--azul-header);
-background: transparent;
+display: block;
 }
 
 .form-acciones-pie {
@@ -577,21 +619,22 @@ justify-content: flex-end;
 gap: 8px;
 }
 
-/* ---------- Filtro Activo ---------- */
+/* ---------- Indicador de Filtro Activo ---------- */
 #filtro {
 background: var(--panel-central-bg);
 border: 1px solid var(--azul-borde);
 border-radius: var(--radio);
+box-shadow: var(--sombra-panel);
 padding: 6px 12px;
 margin-bottom: 12px;
 display: flex;
 justify-content: space-between;
 align-items: center;
-gap: 8px;
 font-size: 11px;
+font-weight: bold;
 }
 
-/* ---------- Feed y Publicaciones ---------- */
+/* ---------- Feed Principal y Tarjetas de Post / Blog ---------- */
 #lista-posts,
 #resultados-tableros {
 padding: 4px 12px 12px;
@@ -599,6 +642,29 @@ padding: 4px 12px 12px;
 
 #resultados-tableros:empty {
 display: none;
+}
+
+.sub-titulo {
+font-size: 11px;
+font-weight: bold;
+letter-spacing: 1px;
+color: var(--azul-enlace);
+border-bottom: 1px dotted #7bb8ee;
+padding-bottom: 3px;
+margin: 8px 0;
+}
+
+.tablero-resultado {
+background: var(--superficie-blanca);
+border: 1px solid var(--azul-borde-suave);
+border-radius: var(--radio-chico);
+padding: 7px 10px;
+margin-bottom: 6px;
+}
+
+.tablero-resultado > a {
+font-weight: bold;
+margin-right: 6px;
 }
 
 .post {
@@ -617,20 +683,20 @@ height: 108px;
 object-fit: cover;
 border: 1px solid var(--azul-header);
 border-radius: 2px;
+background: #ffffff;
 display: block;
-background: transparent;
 }
 
 .post-completo .post-thumb {
 flex: 0 0 auto;
-max-width: 220px;
+max-width: 240px;
 }
 
 .post-completo .post-thumb img {
 width: auto;
-max-width: 220px;
+max-width: 240px;
 height: auto;
-max-height: 260px;
+max-height: 280px;
 object-fit: contain;
 cursor: pointer;
 }
@@ -661,18 +727,26 @@ border: 1px solid #7abdf2;
 border-radius: 2px;
 padding: 0 5px;
 color: var(--azul-enlace);
-white-space: nowrap;
 }
 
 .badge-bitacora {
 font-size: 10px;
-background: rgba(92, 184, 246, 0.24);
-border: 1px solid #4ba0e8;
+font-weight: bold;
+background: rgba(232, 69, 139, 0.14);
+border: 1px solid var(--rosa-acento);
 border-radius: 2px;
 padding: 0 5px;
-color: var(--azul-enlace);
+color: var(--rosa-oscuro);
+}
+
+.badge-cuenta {
+font-size: 10px;
 font-weight: bold;
-white-space: nowrap;
+background: rgba(27, 135, 71, 0.14);
+border: 1px solid var(--verde-positivo);
+border-radius: 2px;
+padding: 1px 6px;
+color: var(--verde-positivo);
 }
 
 .post-meta {
@@ -683,6 +757,16 @@ margin-bottom: 6px;
 
 .post-meta strong {
 color: var(--verde-positivo);
+}
+
+.mini-avatar-meta {
+width: 15px;
+height: 15px;
+border-radius: 2px;
+object-fit: cover;
+vertical-align: middle;
+margin-right: 4px;
+border: 1px solid var(--azul-borde-suave);
 }
 
 .contenido {
@@ -707,43 +791,8 @@ color: var(--azul-texto-suave);
 .vacio {
 text-align: center;
 color: var(--azul-texto-suave);
-padding: 8px;
+padding: 10px;
 margin-bottom: 0;
-}
-
-.sub-titulo {
-font-size: 12px;
-color: var(--azul-enlace);
-border-bottom: 1px dotted #7abdf2;
-padding-bottom: 3px;
-margin: 8px 0 6px;
-}
-
-.tablero-resultado {
-padding: 5px 0;
-border-bottom: 1px dotted #7bb8ee;
-}
-
-.tablero-resultado:last-of-type {
-border-bottom: 0;
-}
-
-.tablero-resultado p {
-margin: 3px 0 0;
-}
-
-/* ---------- Info del Tablero Activo ---------- */
-#info-tablero .cuerpo {
-padding: 12px;
-}
-
-.tablero-banner {
-max-width: 100%;
-max-height: 200px;
-border: 1px solid var(--azul-header);
-margin-bottom: 8px;
-display: block;
-cursor: pointer;
 }
 
 /* ---------- Paginación ---------- */
@@ -751,59 +800,61 @@ cursor: pointer;
 background: var(--panel-central-bg);
 border: 1px solid var(--azul-borde);
 border-radius: var(--radio);
-text-align: center;
-padding: 7px;
+box-shadow: var(--sombra-panel);
+padding: 6px 12px;
 margin-bottom: 12px;
+text-align: center;
 font-size: 11px;
+display: flex;
+flex-wrap: wrap;
+justify-content: center;
+gap: 6px;
 }
 
-#paginacion a,
 #paginacion strong {
-margin: 0 3px;
+color: var(--rosa-acento);
 }
 
-/* ---------- Lectura de Hilo, Bitácoras y Respuestas ---------- */
+/* ---------- Cabecera de Tablero Activo ---------- */
+#info-tablero .cuerpo {
+padding: 0 12px 12px;
+}
+
+.tablero-banner {
+max-width: 100%;
+max-height: 200px;
+border: 1px solid var(--azul-header);
+border-radius: 2px;
+margin-bottom: 8px;
+display: block;
+cursor: pointer;
+}
+
+/* ---------- Vista de Hilo, Blogs y Respuestas Anidadas ---------- */
 #hilo {
 padding: 10px 12px 12px;
 }
 
-.barra-superior-vista {
-display: flex;
-justify-content: space-between;
-align-items: center;
-margin-bottom: 8px;
-padding-bottom: 5px;
-border-bottom: 1px dotted #7abdf2;
-font-size: 11px;
-}
-
-.vista-etiqueta {
-color: var(--azul-texto-suave);
-font-weight: bold;
-}
-
 #hilo-post {
-background: rgba(255, 255, 255, 0.72);
+background: rgba(255, 255, 255, 0.78);
 border: 1px solid #8ac6f5;
 border-radius: var(--radio-chico);
 padding: 6px 10px;
 }
 
-/* Continuaciones seriadas del autor en una bitácora */
 #bitacora-entregas-lista {
 margin-top: 10px;
-padding-left: 12px;
-border-left: 3px solid var(--azul-borde);
 display: flex;
 flex-direction: column;
 gap: 8px;
 }
 
 .bitacora-entrega {
-background: rgba(255, 255, 255, 0.88);
-border: 1px solid #7abdf2;
+background: rgba(255, 255, 255, 0.86);
+border: 1px solid #8ac6f5;
+border-left: 3px solid var(--rosa-acento);
 border-radius: var(--radio-chico);
-padding: 8px 11px;
+padding: 8px 10px;
 }
 
 .bitacora-entrega-cab {
@@ -812,22 +863,38 @@ justify-content: space-between;
 align-items: center;
 font-size: 11px;
 color: var(--azul-texto-suave);
-border-bottom: 1px dotted #7abdf2;
-padding-bottom: 4px;
 margin-bottom: 6px;
+padding-bottom: 4px;
+border-bottom: 1px dotted #9ecdf5;
 }
 
 .bitacora-entrega-cab strong {
-color: var(--azul-enlace);
+color: var(--rosa-oscuro);
 }
 
 .bitacora-entrega img {
-max-width: 100%;
+max-width: 260px;
 max-height: 280px;
 border: 1px solid var(--azul-header);
+border-radius: 2px;
 margin-bottom: 6px;
 display: block;
 cursor: pointer;
+}
+
+#continuar-bitacora {
+margin-top: 10px;
+background: rgba(255, 244, 249, 0.85);
+border: 1px solid #f09ac0;
+border-radius: var(--radio-chico);
+padding: 8px 10px;
+}
+
+#continuar-bitacora summary {
+font-weight: bold;
+color: var(--rosa-oscuro);
+cursor: pointer;
+margin-bottom: 8px;
 }
 
 #hilo-respuestas {
@@ -839,7 +906,7 @@ margin-bottom: 8px;
 }
 
 .respuesta {
-background: rgba(206, 234, 255, 0.72);
+background: rgba(206, 234, 255, 0.75);
 border: 1px solid var(--azul-borde-suave);
 border-radius: var(--radio-chico);
 padding: 7px 10px;
@@ -847,13 +914,13 @@ margin-bottom: 6px;
 }
 
 .respuesta img {
-max-width: 190px;
-max-height: 190px;
+max-width: 220px;
+max-height: 220px;
 border: 1px solid var(--azul-header);
-margin: 4px 0;
+border-radius: 2px;
+margin-bottom: 6px;
 display: block;
 cursor: pointer;
-background: transparent;
 }
 
 .sub-respuestas {
@@ -884,8 +951,8 @@ color: var(--azul-enlace);
 }
 
 #responder-a {
-background: rgba(255, 255, 255, 0.88);
-border: 1px solid var(--azul-borde);
+background: rgba(232, 69, 139, 0.1);
+border: 1px solid var(--rosa-acento);
 border-radius: var(--radio-chico);
 padding: 5px 8px;
 display: flex;
@@ -894,7 +961,7 @@ align-items: center;
 font-size: 11px;
 }
 
-/* ---------- Columna Derecha: Tableros y Sesión ---------- */
+/* ---------- Columna Derecha: Tableros y Tu Sesión ---------- */
 #orden-tableros {
 text-align: center;
 font-size: 11px;
@@ -920,116 +987,16 @@ gap: 6px;
 border-bottom: 0;
 }
 
-#lista-tableros li a {
-overflow-wrap: anywhere;
-}
-
 .tablero-contador {
 font-size: 10px;
 color: var(--azul-texto-suave);
 white-space: nowrap;
 }
 
-.sesion-fila {
-display: flex;
-justify-content: space-between;
-align-items: center;
-gap: 4px;
-padding: 4px 10px;
-font-size: 11px;
-border-bottom: 1px dotted rgba(75, 160, 232, 0.45);
-}
-
-.sesion-fila:last-child {
-border-bottom: 0;
-}
-
-.sesion-admin-zona {
-padding: 6px 10px 0;
-text-align: center;
-font-size: 11px;
-}
-
-.sesion-admin-zona p {
-margin-bottom: 0;
-}
-
-.btn-borrar {
-color: var(--azul-texto-suave);
-font-size: 11px;
-}
-
-.btn-borrar:hover {
-color: var(--azul-enlace);
-}
-
-.btn-conectar {
-color: var(--verde-positivo);
-font-size: 11px;
-}
-
-/* ---------- Buscador de Usuarios para Agregar Amigos (#amigos) ---------- */
-#vista-amigos .barra-superior-vista {
-background: var(--panel-central-bg);
-border: 1px solid var(--azul-borde);
-border-radius: var(--radio);
-padding: 6px 12px;
-}
-
-.amigos-cuerpo {
-padding: 6px 12px 12px;
-}
-
-.amigos-buscador-fila {
-display: flex;
-gap: 8px;
-margin-bottom: 10px;
-}
-
-.amigos-buscador-fila input {
-flex: 1;
-}
-
-.usuario-card-item {
-display: flex;
-justify-content: space-between;
-align-items: center;
-gap: 10px;
-padding: 7px 10px;
-margin-bottom: 6px;
-background: var(--superficie-blanca);
-border: 1px solid var(--azul-borde-suave);
-border-radius: var(--radio-chico);
-}
-
-.usuario-card-izq {
-display: flex;
-align-items: center;
-gap: 9px;
-min-width: 0;
-}
-
-.usuario-card-info {
-min-width: 0;
-}
-
-.usuario-card-bio {
-margin: 2px 0 0;
-font-size: 11px;
-color: var(--azul-texto-suave);
-overflow-wrap: anywhere;
-}
-
-/* ---------- Cuentas Permanentes, Invitado y Perfil Público ---------- */
 .sesion-cuenta-box {
 padding: 4px 10px 8px;
 border-bottom: 1px dotted rgba(75, 160, 232, 0.45);
 font-size: 11px;
-}
-
-.sesion-invitado-info {
-text-align: center;
-margin-bottom: 5px;
 }
 
 .sesion-cuenta-info {
@@ -1040,8 +1007,8 @@ margin-bottom: 6px;
 }
 
 .sesion-avatar {
-width: 32px;
-height: 32px;
+width: 34px;
+height: 34px;
 border-radius: 3px;
 object-fit: cover;
 border: 1px solid var(--azul-borde);
@@ -1050,17 +1017,17 @@ flex-shrink: 0;
 }
 
 .sesion-avatar-fallback {
-width: 32px;
-height: 32px;
+width: 34px;
+height: 34px;
 border-radius: 3px;
-background: linear-gradient(180deg, #6cc4ff 0%, #2f8de4 100%);
+background: var(--azul-header);
 color: #ffffff;
 font-weight: bold;
 font-size: 15px;
 display: inline-flex;
 align-items: center;
 justify-content: center;
-border: 1px solid #1d6ec2;
+border: 1px solid var(--azul-borde);
 flex-shrink: 0;
 }
 
@@ -1073,14 +1040,17 @@ flex-direction: column;
 .sesion-username {
 font-weight: bold;
 color: var(--verde-positivo);
-overflow: hidden;
-text-overflow: ellipsis;
-white-space: nowrap;
+overflow-wrap: anywhere;
 }
 
 .sesion-rol-badge {
 font-size: 10px;
 color: var(--azul-texto-suave);
+}
+
+.sesion-invitado-info {
+text-align: center;
+margin-bottom: 6px;
 }
 
 .sesion-cuenta-acciones {
@@ -1101,40 +1071,223 @@ border-radius: var(--radio-chico);
 font-weight: bold;
 }
 
-.mini-avatar-meta {
-width: 15px;
-height: 15px;
-border-radius: 2px;
-object-fit: cover;
-vertical-align: middle;
-margin-right: 4px;
-border: 1px solid #7abdf2;
+.sesion-fila {
+display: flex;
+justify-content: space-between;
+align-items: center;
+padding: 5px 10px;
+font-size: 11px;
+border-bottom: 1px dotted rgba(75, 160, 232, 0.45);
+gap: 4px;
 }
 
-.enlace-perfil-autor strong {
+.sesion-admin-zona {
+padding: 6px 10px 0;
+text-align: center;
+font-size: 11px;
+}
+
+.sesion-admin-zona p {
+margin-bottom: 0;
+}
+
+/* ---------- Vista de Chats Privados (#chats) ---------- */
+.chats-bandeja-cuerpo {
+padding: 4px 12px 12px;
+}
+
+.mp-subtitulo {
+font-size: 11px;
+font-weight: bold;
+margin: 4px 0 6px;
+color: var(--azul-enlace);
+}
+
+.mp-lista-chats {
+display: flex;
+flex-wrap: wrap;
+gap: 6px;
+}
+
+.mp-item {
+background: var(--superficie-blanca);
+border: 1px solid var(--azul-borde-suave);
+border-radius: var(--radio-chico);
+padding: 5px 10px;
+margin-bottom: 4px;
+font-size: 11px;
+}
+
+.mp-item.activo {
+border-color: var(--rosa-acento);
+background: rgba(255, 240, 247, 0.96);
+}
+
+.mp-chat-acciones-top {
+display: flex;
+justify-content: space-between;
+padding: 0 12px 6px;
+font-size: 11px;
+}
+
+#mp-chat-mensajes {
+background: rgba(255, 255, 255, 0.94);
+border: 1px solid #6ab2ee;
+border-radius: var(--radio-chico);
+height: 340px;
+overflow-y: auto;
+padding: 10px;
+margin: 0 12px 8px;
+display: flex;
+flex-direction: column;
+gap: 8px;
+}
+
+.mp-msg {
+max-width: 82%;
+padding: 7px 10px;
+border-radius: var(--radio);
+font-size: 12px;
+line-height: 1.42;
+white-space: pre-wrap;
+overflow-wrap: anywhere;
+}
+
+.mp-msg.mio {
+align-self: flex-end;
+background: var(--burbuja-mia);
+border: 1px solid #66b8f5;
+}
+
+.mp-msg.otro {
+align-self: flex-start;
+background: var(--burbuja-otro);
+border: 1px solid #b5d8f7;
+}
+
+.mp-msg-autor {
+display: block;
+font-size: 10px;
+font-weight: bold;
+margin-bottom: 3px;
+color: var(--azul-texto-suave);
+}
+
+.mp-msg.mio .mp-msg-autor {
 color: var(--verde-positivo);
 }
 
-/* Vista Perfil Público (#perfil-usuario) */
-#vista-perfil .barra-superior-vista,
-#vista-acceso .barra-superior-vista,
-#vista-admin-db .barra-superior-vista {
-background: var(--panel-central-bg);
-border: 1px solid var(--azul-borde);
-border-radius: var(--radio);
-padding: 6px 12px;
+.mp-msg.otro .mp-msg-autor {
+color: var(--rosa-oscuro);
 }
 
+.mp-msg-img {
+display: block;
+max-width: 200px;
+max-height: 200px;
+margin-top: 5px;
+border-radius: 2px;
+cursor: pointer;
+}
+
+.mp-preview {
+background: var(--superficie-blanca);
+border: 1px dotted #4ba0e8;
+border-radius: var(--radio-chico);
+padding: 5px 8px;
+margin-bottom: 6px;
+display: inline-flex;
+align-items: center;
+gap: 8px;
+font-size: 11px;
+}
+
+.mp-preview img {
+max-width: 44px;
+max-height: 44px;
+border: 1px solid var(--azul-header);
+}
+
+#form-mp-enviar {
+padding: 0 12px 12px;
+}
+
+#form-mp-enviar textarea {
+resize: vertical;
+min-height: 46px;
+margin-bottom: 6px;
+}
+
+.mp-form-pie {
+display: flex;
+justify-content: space-between;
+align-items: center;
+gap: 8px;
+}
+
+.mp-form-izq {
+display: flex;
+align-items: center;
+gap: 10px;
+font-size: 11px;
+}
+
+#mp-contador.limite {
+color: var(--rojo-peligro);
+font-weight: bold;
+}
+
+/* ---------- Buscador de Usuarios / Agregar Amigos (#amigos) ---------- */
+.amigos-cuerpo {
+padding: 4px 12px 12px;
+}
+
+.amigos-buscador-fila {
+display: flex;
+gap: 8px;
+margin-bottom: 10px;
+}
+
+.usuario-card-item {
+background: var(--superficie-blanca);
+border: 1px solid var(--azul-borde-suave);
+border-radius: var(--radio-chico);
+padding: 8px 10px;
+margin-bottom: 6px;
+display: flex;
+justify-content: space-between;
+align-items: center;
+gap: 10px;
+}
+
+.usuario-card-izq {
+display: flex;
+align-items: center;
+gap: 10px;
+min-width: 0;
+}
+
+.usuario-card-info {
+min-width: 0;
+}
+
+.usuario-card-bio {
+margin: 2px 0 0;
+font-size: 11px;
+color: var(--azul-texto-suave);
+overflow-wrap: anywhere;
+}
+
+/* ---------- Vista de Perfil Público (#perfil-usuario) ---------- */
 .perfil-banner-wrap {
-width: 100%;
-height: 92px;
-background: linear-gradient(135deg, #6cc4ff 0%, #a5dcff 50%, #e1f4ff 100%);
+height: 110px;
+background: linear-gradient(135deg, #5cb8f6 0%, #9fd4ff 55%, #e3f4ff 100%);
 border-bottom: 1px solid var(--azul-borde-suave);
 overflow: hidden;
 }
 
 .perfil-banner-wrap.con-imagen {
-height: 175px;
+height: 165px;
 }
 
 .perfil-banner-wrap img {
@@ -1163,22 +1316,22 @@ width: 78px;
 height: 78px;
 border-radius: var(--radio);
 border: 2px solid #ffffff;
-box-shadow: 0 1px 4px rgba(18, 78, 150, 0.35);
-background: #ffffff;
-object-fit: cover;
+box-shadow: 0 1px 4px rgba(18, 78, 150, 0.3);
+background: var(--azul-header);
 display: flex;
 align-items: center;
 justify-content: center;
+object-fit: cover;
 }
 
 .perfil-avatar-wrap img {
 cursor: pointer;
+background: #ffffff;
 }
 
 .perfil-avatar-fallback {
-background: linear-gradient(180deg, #6cc4ff 0%, #2f8de4 100%);
 color: #ffffff;
-font-size: 30px;
+font-size: 32px;
 font-weight: bold;
 }
 
@@ -1195,96 +1348,41 @@ gap: 8px;
 margin-bottom: 2px;
 }
 
-.perfil-nombre-fila h2 {
+.perfil-datos h2 {
 font-size: 16px;
 color: var(--verde-positivo);
 margin-bottom: 0;
 }
 
-.badge-cuenta {
-font-size: 10px;
-background: rgba(27, 135, 71, 0.14);
-border: 1px solid var(--verde-positivo);
-color: var(--verde-positivo);
-border-radius: 2px;
-padding: 1px 6px;
-font-weight: bold;
-}
-
 .perfil-stats {
 font-size: 11px;
+font-weight: bold;
 color: var(--azul-enlace);
-font-weight: bold;
 margin-bottom: 6px;
-}
-
-#form-editar-perfil {
-padding: 6px 12px 12px;
-}
-
-#form-editar-perfil label {
-display: block;
-margin-bottom: 8px;
-font-size: 11px;
-font-weight: bold;
-color: #16447a;
-}
-
-#form-editar-perfil textarea {
-margin-top: 3px;
-font-weight: normal;
-}
-
-.check-inline {
-display: inline-flex !important;
-align-items: center;
-gap: 5px;
-font-weight: normal !important;
-margin-top: 4px;
-cursor: pointer;
 }
 
 .perfil-lista-cuerpo {
 padding: 4px 12px 12px;
 }
 
-/* Vista Acceso (Login / Registro) */
+#form-editar-perfil {
+padding: 4px 12px 12px;
+}
+
+/* ---------- Vista de Acceso / Registro (#acceso) ---------- */
 .acceso-cuerpo {
-padding: 6px 14px 14px;
+padding: 4px 14px 14px;
 }
 
 .acceso-intro {
 font-size: 11px;
-background: var(--superficie-blanca);
-border: 1px solid var(--azul-borde-suave);
-border-radius: var(--radio-chico);
-padding: 8px 10px;
+color: var(--azul-texto);
 margin-bottom: 10px;
-}
-
-.acceso-tabs {
-display: flex;
-flex-wrap: wrap;
-gap: 6px;
-margin-bottom: 10px;
-}
-
-#form-auth label {
-display: block;
-margin-bottom: 8px;
-font-size: 11px;
-font-weight: bold;
-color: #16447a;
-}
-
-#form-auth input {
-margin-top: 3px;
-font-weight: normal;
 }
 
 .auth-email-fila {
 display: flex;
-gap: 6px;
+gap: 8px;
 align-items: stretch;
 margin-top: 3px;
 }
@@ -1306,13 +1404,6 @@ gap: 8px;
 margin-top: 10px;
 }
 
-.btn-secundario {
-background: rgba(255, 255, 255, 0.9);
-color: var(--azul-enlace);
-border: 1px solid #7abdf2;
-text-shadow: none;
-}
-
 /* ---------- Vista de Base de Datos Admin (#admin-db) ---------- */
 .admin-stats-grid {
 display: grid;
@@ -1325,13 +1416,13 @@ padding: 4px 12px 12px;
 background: var(--superficie-blanca);
 border: 1px solid var(--azul-borde-suave);
 border-radius: var(--radio-chico);
-padding: 8px 10px;
+padding: 8px;
 text-align: center;
 }
 
 .admin-stat-num {
 display: block;
-font-size: 18px;
+font-size: 16px;
 font-weight: bold;
 color: var(--azul-enlace);
 }
@@ -1346,238 +1437,51 @@ padding: 4px 12px 12px;
 }
 
 .admin-db-controles {
-display: flex;
-flex-wrap: wrap;
-justify-content: space-between;
-align-items: center;
-gap: 8px;
 margin-bottom: 10px;
-}
-
-.admin-db-controles .acceso-tabs {
-margin-bottom: 0;
-}
-
-#admin-db-buscar {
-max-width: 260px;
 }
 
 .admin-usuario-card {
 background: var(--superficie-blanca);
 border: 1px solid var(--azul-borde-suave);
 border-radius: var(--radio-chico);
-padding: 9px 11px;
+padding: 8px 10px;
 margin-bottom: 8px;
 }
 
 .admin-usuario-cab {
 display: flex;
 align-items: center;
-gap: 9px;
+gap: 8px;
 margin-bottom: 6px;
 }
 
 .admin-usuario-nombre {
 font-weight: bold;
-font-size: 13px;
 color: var(--verde-positivo);
 }
 
 .admin-usuario-email {
 font-size: 11px;
-color: var(--azul-enlace);
-font-weight: bold;
+color: var(--azul-texto-suave);
 }
 
 .admin-usuario-grid {
 display: grid;
 grid-template-columns: 1fr 1fr;
-gap: 4px 12px;
+gap: 4px 10px;
 font-size: 11px;
-color: var(--azul-texto);
-background: rgba(238, 248, 255, 0.75);
-border: 1px dotted #7abdf2;
-border-radius: 2px;
-padding: 5px 8px;
 margin-bottom: 6px;
 }
 
 .admin-usuario-bio {
 font-size: 11px;
-color: var(--azul-texto-suave);
-margin-bottom: 6px;
-white-space: pre-wrap;
-}
-
-/* ---------- Vista de Chats (#chats) ---------- */
-#vista-chats .barra-superior-vista {
-background: var(--panel-central-bg);
-border: 1px solid var(--azul-borde);
-border-radius: var(--radio);
-padding: 6px 12px;
-}
-
-.chats-bandeja-cuerpo {
-padding: 4px 12px 12px;
-}
-
-.mp-subtitulo {
-font-size: 11px;
-font-weight: bold;
-margin: 4px 0 6px;
-color: var(--azul-enlace);
-}
-
-.mp-lista-chats {
-display: flex;
-flex-wrap: wrap;
-gap: 6px;
-}
-
-.mp-item {
-background: var(--superficie-blanca);
-border: 1px solid var(--azul-borde-suave);
-border-radius: var(--radio-chico);
-padding: 5px 10px;
-margin-bottom: 4px;
-font-size: 11px;
-}
-
-.mp-item.activo {
-border-color: var(--azul-borde);
-background: rgba(220, 244, 255, 0.96);
-}
-
-.mp-chat-acciones-top {
-display: flex;
-justify-content: space-between;
-align-items: center;
-padding: 0 12px 6px;
-font-size: 11px;
-}
-
-#mp-chat-mensajes {
-background: rgba(255, 255, 255, 0.92);
-border: 1px solid #6ab2ee;
-border-radius: var(--radio-chico);
-height: 360px;
-overflow-y: auto;
-padding: 10px;
-margin: 0 12px 8px;
-display: flex;
-flex-direction: column;
-gap: 8px;
-}
-
-.mp-msg {
-max-width: 82%;
-padding: 7px 10px;
-border-radius: var(--radio);
-font-size: 12px;
-line-height: 1.42;
-white-space: pre-wrap;
-overflow-wrap: anywhere;
-}
-
-.mp-msg.mio {
-align-self: flex-end;
-background: var(--burbuja-mia);
-border: 1px solid #66b8f5;
-color: var(--azul-texto);
-}
-
-.mp-msg.otro {
-align-self: flex-start;
-background: var(--burbuja-otro);
-border: 1px solid #b5d8f7;
-color: var(--azul-texto);
-}
-
-.mp-msg-autor {
-display: block;
-font-size: 10px;
-font-weight: bold;
-margin-bottom: 3px;
-color: var(--azul-texto-suave);
-}
-
-.mp-msg.mio .mp-msg-autor {
-color: var(--verde-positivo);
-}
-
-.mp-msg.otro .mp-msg-autor {
-color: var(--rosa-oscuro);
-}
-
-.mp-msg-img {
-display: block;
-max-width: 210px;
-max-height: 210px;
-margin-top: 5px;
-background: transparent !important;
-cursor: pointer;
-}
-
-#form-mp-enviar {
-padding: 0 12px 12px;
-}
-
-.mp-preview {
-display: flex;
-align-items: center;
-gap: 8px;
-background: var(--superficie-blanca);
-border: 1px dotted #4ba0e8;
-border-radius: var(--radio-chico);
-padding: 5px 8px;
-margin-bottom: 6px;
-font-size: 11px;
-}
-
-.mp-preview img {
-max-width: 44px;
-max-height: 44px;
-background: transparent;
-}
-
-#mp-preview-nombre {
-flex: 1;
-overflow: hidden;
-text-overflow: ellipsis;
-white-space: nowrap;
-}
-
-#form-mp-enviar textarea {
-resize: vertical;
-min-height: 46px;
+background: rgba(238, 248, 255, 0.8);
+padding: 4px 7px;
+border-radius: 2px;
 margin-bottom: 6px;
 }
 
-.mp-form-pie {
-display: flex;
-justify-content: space-between;
-align-items: center;
-gap: 8px;
-}
-
-.mp-form-izq {
-display: flex;
-align-items: center;
-gap: 10px;
-font-size: 11px;
-}
-
-#mp-contador {
-color: var(--azul-texto-suave);
-font-size: 10px;
-}
-
-#mp-contador.limite {
-color: var(--rojo-peligro);
-font-weight: bold;
-}
-
-/* ---------- Lightbox ---------- */
+/* ---------- Visor Lightbox ---------- */
 #lightbox {
 position: fixed;
 inset: 0;
@@ -1606,20 +1510,11 @@ gap: 6px;
 max-width: 88vw;
 max-height: 80vh;
 object-fit: contain;
-background: transparent;
+display: block;
 }
 
-/* ---------- Diseño Responsivo ---------- */
+/* ---------- Diseño Responsivo (Móvil / Tablet) ---------- */
 @media (max-width: 860px) {
-body {
-padding: 8px 8px 24px;
-background-attachment: scroll;
-}
-
-#logo {
-font-size: 32px;
-}
-
 #contenedor {
 display: flex;
 flex-direction: column;
@@ -1650,40 +1545,15 @@ grid-template-columns: 1fr;
 grid-template-columns: repeat(2, 1fr);
 }
 
-#admin-db-buscar {
-max-width: 100%;
-}
-
 .post {
 flex-direction: column;
 }
 
 .post-thumb {
-flex: none;
-}
-
-.post-thumb img {
-width: auto;
-max-width: 100%;
-height: auto;
-max-height: 220px;
-}
-
-.sub-respuestas {
-margin-left: 10px;
-padding-left: 8px;
-}
-
-#mp-chat-mensajes {
-height: 300px;
-}
-
-.mp-msg {
-max-width: 90%;
+flex: 0 0 auto;
 }
 
 .perfil-cabecera-cuerpo {
 flex-direction: column;
-gap: 8px;
 }
 }
