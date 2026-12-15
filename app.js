@@ -239,7 +239,7 @@
     if ($('nav-cuenta')) {
       var r = ruta();
       if (c) {
-        $('nav-cuenta').href = '#perfil-' + c.username;
+        $('nav-cuenta').href = '#perfil-' + encodeURIComponent(c.username);
         $('nav-cuenta').textContent = '[ @' + c.username + ' ]';
         $('nav-cuenta').className = (r.vista === 'perfil' && r.username && r.username.toLowerCase() === c.username.toLowerCase()) ? 'activo' : '';
       } else {
@@ -259,8 +259,10 @@
     if (h === 'acceso') {
       return { vista: 'acceso', tablero: null };
     }
-    if ((m = /^perfil-([a-zA-Z0-9_]+)$/.exec(h))) {
-      return { vista: 'perfil', username: m[1], tablero: null };
+    if ((m = /^perfil-(.+)$/.exec(h))) {
+      var uname = m[1];
+      try { uname = decodeURIComponent(m[1]); } catch (e) {}
+      return { vista: 'perfil', username: uname, tablero: null };
     }
     if ((m = /^hilo-(\d+)$/.exec(h))) {
       var p = buscarPost(+m[1]);
@@ -378,7 +380,7 @@
       }
       hijosAutor.push(el('strong', { texto: '@' + item.autor_username }));
       autorNodo = el('a', {
-        href: '#perfil-' + item.autor_username,
+        href: '#perfil-' + encodeURIComponent(item.autor_username),
         clase: 'enlace-perfil-autor',
         title: 'Ver perfil de @' + item.autor_username
       }, hijosAutor);
@@ -465,13 +467,13 @@
           cab.appendChild(el('span', { clase: 'sesion-avatar-fallback', texto: c.username.slice(0, 1).toUpperCase() }));
         }
         var datosU = el('div', { clase: 'sesion-cuenta-textos' }, [
-          el('a', { href: '#perfil-' + c.username, clase: 'sesion-username', texto: '@' + c.username }),
+          el('a', { href: '#perfil-' + encodeURIComponent(c.username), clase: 'sesion-username', texto: '@' + c.username }),
           el('span', { clase: 'sesion-rol-badge', texto: 'cuenta activa' })
         ]);
         cab.appendChild(datosU);
         boxCuenta.appendChild(cab);
 
-        var btnPerfil = el('a', { href: '#perfil-' + c.username, texto: '[ mi perfil ]' });
+        var btnPerfil = el('a', { href: '#perfil-' + encodeURIComponent(c.username), texto: '[ mi perfil ]' });
         var btnSalir = el('a', { href: '#', clase: 'btn-borrar', texto: '[ cerrar sesión ]' });
         btnSalir.addEventListener('click', async function (e) {
           e.preventDefault();
@@ -1513,7 +1515,7 @@
         $('form-auth').reset();
         cerrarChatMP();
         await cargarDatosDesdeServidor(false);
-        ir('perfil-' + data.cuenta.username);
+        ir('perfil-' + encodeURIComponent(data.cuenta.username));
       } catch (err) {
         mostrarAviso($('vista-acceso'), 'error de red al autenticar.', true);
       } finally {
