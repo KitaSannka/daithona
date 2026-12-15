@@ -331,6 +331,10 @@
       } else if (tipo === 'post') {
         datos.posts = datos.posts.filter(function (p) { return p.no !== no; });
         volverAlListado();
+      } else if (tipo === 'entrega') {
+        var pb = buscarPost(postPadreNo);
+        if (pb && pb.entregas) pb.entregas = pb.entregas.filter(function (en) { return en.no !== no; });
+        render();
       } else {
         var p = buscarPost(postPadreNo);
         if (p) p.respuestas = p.respuestas.filter(function (r) { return r.no !== no; });
@@ -338,6 +342,47 @@
       }
     } catch (e) {
       mostrarAviso($('centro'), 'error de red al borrar.', true);
+    }
+  }
+
+  async function borrarEntregaBitacora(no, postNo) {
+    try {
+      var res = await fetch('/api/bitacoras/entregas/' + no, { method: 'DELETE', headers: headersAuth() });
+      var data = await res.json();
+      if (!res.ok) {
+        mostrarAviso($('centro'), data.error || 'no se pudo borrar la entrega.', true);
+        return;
+      }
+      var p = buscarPost(postNo);
+      if (p && p.entregas) p.entregas = p.entregas.filter(function (en) { return en.no !== no; });
+      render();
+    } catch (e) {
+      mostrarAviso($('centro'), 'error de red al borrar.', true);
+    }
+  }
+
+  async function toggleComentariosBitacora(postNo, permitir) {
+    try {
+      var res = await fetch('/api/bitacoras/' + postNo + '/comentarios', {
+        method: 'POST',
+        headers: headersAuth({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ permitir: permitir })
+      });
+      var data = await res.json();
+      if (!res.ok) {
+        mostrarAviso($('centro'), data.error || 'no se pudo cambiar la configuración.', true);
+        return;
+      }
+      var p = buscarPost(postNo);
+      if (p) p.permite_comentarios = permitir;
+      render();
+      mostrarAviso(
+        $('centro'),
+        permitir ? 'comentarios habilitados en esta bitácora.' : 'comentarios deshabilitados en esta bitácora.',
+        false
+      );
+    } catch (e) {
+      mostrarAviso($('centro'), 'error de red.', true);
     }
   }
 
@@ -1187,6 +1232,8 @@
   /* ---------- Feed de Publicaciones ---------- */
   function articuloPost(p, enVistaGlobal) {
     var n = p.respuestas.length;
+    var esBitacora = p.tipo === 'bitacora';
+    var numEntregas = (p.entregas && p.entregas.length) || 0;
     var resumen = p.contenido.length > 240 ? p.contenido.slice(0, 240) + '…' : p.contenido;
     var art = el('article', { clase: 'post', id: 'post-' + p.no });
 
@@ -1197,7 +1244,9 @@
     }
 
     var cabeceraTitulo = [el('h3', {}, [el('a', { href: '#hilo-' + p.no, texto: p.titulo })])];
-    if (enVistaGlobal && p.tablero) {
+    if (esBitacora) {
+      cabeceraTitulo.push(el('span', { clase: 'badge-bitacora', texto: 'bitácora' }));
+    } else if (enVistaGlobal && p.tablero) {
       var tabObj = buscarTablero(p.tablero);
       if (tabObj) {
         cabeceraTitulo.push(
@@ -1207,9 +1256,24 @@
     }
 
     var acciones = [
-      el('a', { href: '#hilo-' + p.no, texto: '[ abrir hilo ]' }),
-      el('span', { clase: 'post-respuestas', texto: n + (n === 1 ? ' respuesta' : ' respuestas') })
+      el('a', { href: '#hilo-' + p.no, texto: esBitacora ? '[ leer bitácora ]' : '[ abrir hilo ]' })
     ];
+
+    if (esBitacora && numEntregas > 0) {
+      acciones.push(el('span', {
+        clase: 'post-respuestas',
+        texto: (numEntregas + 1) + ' partes'
+      }));
+    }
+
+    if (!esBitacora || p.permite_comentarios || n > 0) {
+      acciones.push(el('span', {
+        clase: 'post-respuestas',
+        texto: n + (n === 1 ? ' respuesta' : ' respuestas')
+      }));
+    } else if (esBitacora && !p.permite_comentarios) {
+      acciones.push(el('span', { clase: 'post-respuestas', texto: 'solo lectura' }));
+    }
 
     if (p.permite_mp) {
       var btnCon = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
@@ -1358,13 +1422,17 @@
 
   function renderHilo(r) {
     var p = r.post;
+    var esBitacora = p.tipo === 'bitacora';
+    var esMio = Boolean(p.es_mio);
     $('volver').setAttribute('href', p.tablero ? '#tablero-' + p.tablero : '#');
 
     if (hiloActual !== p.no) {
       hiloActual = p.no;
       estado.respondiendoA = null;
       $('form-responder').reset();
+      if ($('form-continuar-bitacora')) $('form-continuar-bitacora').reset();
       limpiarPreviewArchivo('r');
+      limpiarPreviewArchivo('b');
       window.scrollTo(0, 0);
     }
 
@@ -1377,6 +1445,11 @@
       art.appendChild(el('div', { clase: 'post-thumb' }, [imgOp]));
     }
 
+    var tituloCab = [el('h3', { texto: p.titulo })];
+    if (esBitacora) {
+      tituloCab.push(el('span', { clase: 'badge-bitacora', texto: 'bitácora · parte 1' }));
+    }
+
     var accionesOp = [];
     if (p.permite_mp) {
       var btnAddOp = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
@@ -1386,17 +1459,97 @@
       });
       accionesOp.push(btnAddOp);
     }
-    if (soyAdmin() || Boolean(p.es_mio)) {
+    if (esBitacora && (esMio || soyAdmin())) {
+      var btnToggleCom = el('a', {
+        href: '#',
+        texto: p.permite_comentarios ? '[ desactivar comentarios ]' : '[ activar comentarios ]'
+      });
+      btnToggleCom.addEventListener('click', function (e) {
+        e.preventDefault();
+        toggleComentariosBitacora(p.no, !p.permite_comentarios);
+      });
+      accionesOp.push(btnToggleCom);
+    }
+    if (soyAdmin() || esMio) {
       accionesOp.push(crearBotonBorrar('post', p.no));
     }
 
     art.appendChild(el('div', { clase: 'post-info' }, [
-      el('h3', { texto: p.titulo }),
+      el('div', { clase: 'post-cabecera-titulo' }, tituloCab),
       meta(p, p.no),
       el('p', { clase: 'contenido', texto: p.contenido }),
       accionesOp.length ? el('p', { clase: 'post-pie-acciones' }, accionesOp) : ''
     ]));
     cont.appendChild(art);
+
+    // Entregas continuas del autor (hilo de bitácora)
+    var entCont = $('bitacora-entregas-lista');
+    var entregas = p.entregas || [];
+    entCont.innerHTML = '';
+    entCont.hidden = !esBitacora || entregas.length === 0;
+    if (esBitacora && entregas.length > 0) {
+      entregas.forEach(function (ent, idx) {
+        var cabIzq = el('span', {}, [
+          el('strong', { texto: 'parte ' + (idx + 2) }),
+          ' · ',
+          el('span', { texto: formatoHora(ent.fecha), title: formatoFechaCompleta(ent.fecha) }),
+          ' · no.' + ent.no
+        ]);
+        var cabHijos = [cabIzq];
+        if (esMio || soyAdmin()) {
+          var btnDelEnt = el('a', { href: '#', clase: 'btn-borrar', texto: '[ borrar ]' });
+          btnDelEnt.addEventListener('click', function (e) {
+            e.preventDefault();
+            if (btnDelEnt.dataset.confirmado === '1') {
+              borrarEntregaBitacora(ent.no, p.no);
+            } else {
+              btnDelEnt.dataset.confirmado = '1';
+              btnDelEnt.textContent = '[ ¿confirmar borrado? ]';
+              setTimeout(function () {
+                if (btnDelEnt.parentNode) {
+                  btnDelEnt.dataset.confirmado = '';
+                  btnDelEnt.textContent = '[ borrar ]';
+                }
+              }, 3500);
+            }
+          });
+          cabHijos.push(btnDelEnt);
+        }
+
+        var bloque = el('article', { clase: 'bitacora-entrega', id: 'ent-' + ent.no }, [
+          el('div', { clase: 'bitacora-entrega-cab' }, cabHijos)
+        ]);
+        if (ent.imagen) {
+          var imgEnt = el('img', { src: ent.imagen, alt: 'imagen de bitácora', loading: 'lazy' });
+          imgEnt.addEventListener('click', function () { abrirLightbox(ent.imagen); });
+          bloque.appendChild(imgEnt);
+        }
+        if (ent.contenido) {
+          bloque.appendChild(el('p', { clase: 'contenido', texto: ent.contenido }));
+        }
+        entCont.appendChild(bloque);
+      });
+    }
+
+    // Formulario exclusivo del autor para seguir escribiendo la bitácora
+    if ($('continuar-bitacora')) {
+      $('continuar-bitacora').hidden = !(esBitacora && esMio);
+    }
+
+    // Zona de comentarios de lectores
+    var puedeComentar = !esBitacora || p.permite_comentarios;
+    if ($('ir-a-responder')) {
+      $('ir-a-responder').hidden = !puedeComentar;
+    }
+    if ($('zona-comentarios-titulo')) {
+      $('zona-comentarios-titulo').hidden = !esBitacora;
+    }
+    if ($('aviso-comentarios-cerrados')) {
+      $('aviso-comentarios-cerrados').hidden = !(esBitacora && !p.permite_comentarios);
+    }
+    if ($('responder')) {
+      $('responder').hidden = !puedeComentar;
+    }
 
     var resp = $('hilo-respuestas');
     resp.innerHTML = '';
@@ -1697,24 +1850,56 @@
       if ($('r-imagen')) $('r-imagen').value = '';
       if ($('r-preview-box')) $('r-preview-box').hidden = true;
       if ($('r-preview-img')) $('r-preview-img').src = '';
+    } else if (prefijo === 'b') {
+      if ($('b-imagen')) $('b-imagen').value = '';
+      if ($('b-preview-box')) $('b-preview-box').hidden = true;
+      if ($('b-preview-img')) $('b-preview-img').src = '';
     }
   }
 
   function cambiarModoCreacion(tipo) {
     var esTablero = tipo === 'tablero';
+    var esBitacora = tipo === 'bitacora';
     $('input-tipo').value = tipo;
-    $('tab-tipo-post').className = 'tab-creacion' + (!esTablero ? ' activo' : '');
-    $('tab-tipo-post').setAttribute('aria-selected', String(!esTablero));
+
+    $('tab-tipo-post').className = 'tab-creacion' + (tipo === 'post' ? ' activo' : '');
+    $('tab-tipo-post').setAttribute('aria-selected', String(tipo === 'post'));
+    $('tab-tipo-bitacora').className = 'tab-creacion' + (esBitacora ? ' activo' : '');
+    $('tab-tipo-bitacora').setAttribute('aria-selected', String(esBitacora));
     $('tab-tipo-tablero').className = 'tab-creacion' + (esTablero ? ' activo' : '');
     $('tab-tipo-tablero').setAttribute('aria-selected', String(esTablero));
 
-    $('campo-tablero-destino').hidden = esTablero;
-    $('label-titulo').textContent = esTablero ? 'nombre del tablero *' : 'título del post *';
-    $('titulo').placeholder = esTablero ? 'ej: música, arte, videojuegos...' : 'escribe un título claro...';
-    $('label-contenido').textContent = esTablero ? 'descripción del tablero *' : 'contenido *';
+    $('campo-tablero-destino').hidden = esTablero || esBitacora;
+    if ($('campo-opciones-bitacora')) {
+      $('campo-opciones-bitacora').hidden = !esBitacora;
+    }
+
+    $('label-titulo').textContent = esTablero
+      ? 'nombre del tablero *'
+      : esBitacora
+        ? 'título de la bitácora *'
+        : 'título del post *';
+    $('titulo').placeholder = esTablero
+      ? 'ej: música, arte, videojuegos...'
+      : esBitacora
+        ? 'ej: crónica de viaje, investigación, diario...'
+        : 'escribe un título claro...';
+    $('label-contenido').textContent = esTablero
+      ? 'descripción del tablero *'
+      : esBitacora
+        ? 'primera entrega / introducción *'
+        : 'contenido *';
     $('contenido').maxLength = esTablero ? 2000 : 5000;
-    $('contenido').placeholder = esTablero ? '¿de qué trata este tablero?' : 'escribe aquí tu mensaje...';
-    $('btn-publicar').textContent = esTablero ? 'crear tablero' : 'publicar post';
+    $('contenido').placeholder = esTablero
+      ? '¿de qué trata este tablero?'
+      : esBitacora
+        ? 'escribe la primera parte (luego podrás seguir agregando entregas debajo)...'
+        : 'escribe aquí tu mensaje...';
+    $('btn-publicar').textContent = esTablero
+      ? 'crear tablero'
+      : esBitacora
+        ? 'publicar bitácora'
+        : 'publicar post';
     $('crear-contador').textContent = $('contenido').value.length + ' / ' + $('contenido').maxLength;
     $('titulo').setCustomValidity('');
   }
@@ -2295,6 +2480,9 @@
   if ($('tab-tipo-post')) {
     $('tab-tipo-post').addEventListener('click', function () { cambiarModoCreacion('post'); });
   }
+  if ($('tab-tipo-bitacora')) {
+    $('tab-tipo-bitacora').addEventListener('click', function () { cambiarModoCreacion('bitacora'); });
+  }
   if ($('tab-tipo-tablero')) {
     $('tab-tipo-tablero').addEventListener('click', function () { cambiarModoCreacion('tablero'); });
   }
@@ -2303,11 +2491,17 @@
       $('crear-contador').textContent = $('contenido').value.length + ' / ' + $('contenido').maxLength;
     });
   }
+  if ($('b-contenido')) {
+    $('b-contenido').addEventListener('input', function () {
+      $('b-contador').textContent = $('b-contenido').value.length + ' / 5000';
+    });
+  }
 
   configurarPreviewArchivo('crear', $('thumbnail'), $('crear-preview-box'), $('crear-preview-img'), $('crear-quitar-img'), $('crear'));
   configurarPreviewArchivo('r', $('r-imagen'), $('r-preview-box'), $('r-preview-img'), $('r-quitar-img'), $('responder'));
+  configurarPreviewArchivo('b', $('b-imagen'), $('b-preview-box'), $('b-preview-img'), $('b-quitar-img'), $('continuar-bitacora'));
 
-  // Crear post o tablero
+  // Crear post, bitácora o tablero
   $('form-crear').addEventListener('submit', async function (e) {
     e.preventDefault();
     var f = e.target;
@@ -2342,6 +2536,10 @@
       if (tipo === 'post' && $('select-tablero').value) {
         formData.append('tablero', $('select-tablero').value);
       }
+      if (tipo === 'bitacora') {
+        formData.append('tipo', 'bitacora');
+        formData.append('permite_comentarios', $('bitacora-permite-comentarios').checked ? '1' : '0');
+      }
 
       var endpoint = tipo === 'tablero' ? '/api/tableros' : '/api/posts';
       var res = await fetch(endpoint, {
@@ -2357,6 +2555,7 @@
       }
 
       f.reset();
+      if ($('bitacora-permite-comentarios')) $('bitacora-permite-comentarios').checked = true;
       limpiarPreviewArchivo('crear');
       $('details-crear').open = false;
       limpiarFiltros();
@@ -2365,6 +2564,10 @@
         datos.tableros.unshift(data);
         cambiarModoCreacion('post');
         ir('tablero-' + data.no);
+      } else if (tipo === 'bitacora') {
+        datos.posts.unshift(data);
+        cambiarModoCreacion('post');
+        ir('hilo-' + data.no);
       } else {
         datos.posts.unshift(data);
         if (data.tablero && ruta().tablero !== data.tablero) {
@@ -2377,9 +2580,75 @@
       mostrarAviso($('crear'), 'error de red al publicar.', true);
     } finally {
       btnSubmit.disabled = false;
-      btnSubmit.textContent = tipo === 'tablero' ? 'crear tablero' : 'publicar post';
+      btnSubmit.textContent = tipo === 'tablero'
+        ? 'crear tablero'
+        : tipo === 'bitacora'
+          ? 'publicar bitácora'
+          : 'publicar post';
     }
   });
+
+  // Agregar nueva entrega a una bitácora (solo el creador)
+  if ($('form-continuar-bitacora')) {
+    $('form-continuar-bitacora').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var r = ruta();
+      if (r.vista !== 'hilo' || r.post.tipo !== 'bitacora') return;
+
+      var contenido = $('b-contenido').value.trim();
+      var archivo = $('b-imagen').files[0];
+      if (!contenido && !archivo) {
+        mostrarAviso($('continuar-bitacora'), 'escribe texto o adjunta una imagen.', true);
+        return;
+      }
+      if (archivo && archivo.size > MAX_IMAGEN_BYTES) {
+        mostrarAviso($('continuar-bitacora'), 'la imagen pesa demasiado (máximo 2 mb).', true);
+        return;
+      }
+
+      var btn = $('btn-continuar-bitacora');
+      btn.disabled = true;
+      btn.textContent = 'publicando...';
+
+      try {
+        var fd = new FormData();
+        fd.append('contenido', contenido);
+        if (archivo) fd.append('imagen', archivo);
+
+        var res = await fetch('/api/bitacoras/' + r.post.no + '/entregas', {
+          method: 'POST',
+          headers: headersAuth(),
+          body: fd
+        });
+        var data = await res.json();
+        if (!res.ok) {
+          mostrarAviso($('continuar-bitacora'), data.error || 'no se pudo publicar la continuación.', true);
+          return;
+        }
+
+        var p = buscarPost(r.post.no);
+        if (p) {
+          if (!p.entregas) p.entregas = [];
+          p.entregas.push(data);
+          p.bump = data.fecha;
+        }
+        $('form-continuar-bitacora').reset();
+        $('b-contador').textContent = '0 / 5000';
+        limpiarPreviewArchivo('b');
+        render();
+
+        setTimeout(function () {
+          var nodo = $('ent-' + data.no);
+          if (nodo) nodo.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 60);
+      } catch (err) {
+        mostrarAviso($('continuar-bitacora'), 'error de red al publicar la continuación.', true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'publicar continuación';
+      }
+    });
+  }
 
   // Responder a un hilo
   $('form-responder').addEventListener('submit', async function (e) {
