@@ -1,11 +1,15 @@
 /* =====================================================
 DAITHONA - estilos.css (Completo)
-Estilo 2chan / cielo celeste, pestaña dedicada de chats
-y soporte para PNGs transparentes
+Estilo 2chan / Frutiger Aero celeste con cielo,
+paneles translúcidos y pestaña dedicada de chats
 ===================================================== */
 
 {
 box-sizing: border-box;
+}
+
+[hidden] {
+display: none !important;
 }
 
 html, body {
@@ -20,20 +24,20 @@ line-height: 1.45;
 color: #163b69;
 min-height: 100vh;
 padding: 12px 14px 28px;
-background-color: #7eb8ee;
+background-color: #6bb0ee;
+/* Cielo realista con nubes suaves + degradado celeste.
+Si tienes tu foto original del cielo en GitHub (ej: cielo.jpg),
+puedes poner url('cielo.jpg') primero en background-image. */
 background-image:
-radial-gradient(ellipse 340px 130px at 14% 18%, rgba(255, 255, 255, 0.92) 0%, rgba(255, 255, 255, 0.45) 55%, transparent 75%),
-radial-gradient(ellipse 460px 170px at 52% 11%, rgba(255, 255, 255, 0.95) 0%, rgba(255, 255, 255, 0.5) 55%, transparent 76%),
-radial-gradient(ellipse 360px 140px at 86% 22%, rgba(255, 255, 255, 0.9) 0%, rgba(255, 255, 255, 0.4) 55%, transparent 75%),
-radial-gradient(ellipse 520px 190px at 26% 52%, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0.35) 58%, transparent 78%),
-radial-gradient(ellipse 480px 180px at 76% 62%, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.38) 58%, transparent 78%),
-radial-gradient(ellipse 420px 160px at 45% 86%, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0.3) 55%, transparent 76%),
-linear-gradient(180deg, #5da4e8 0%, #8bc4f5 48%, #a6d5fa 100%);
+url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1400' height='900' viewBox='0 0 1400 900'%3E%3Cfilter id='nubes1' x='-10%25' y='-10%25' width='120%25' height='120%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.0045 0.008' numOctaves='5' seed='7' result='noise'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 2.8 -0.86' in='noise' result='alpha'/%3E%3CfeGaussianBlur stdDeviation='1.6' in='alpha'/%3E%3C/filter%3E%3Cfilter id='nubes2' x='-10%25' y='-10%25' width='120%25' height='120%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.0085 0.013' numOctaves='4' seed='21' result='noise2'/%3E%3CfeColorMatrix type='matrix' values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 1.7 -0.60' in='noise2' result='alpha2'/%3E%3CfeGaussianBlur stdDeviation='2.2' in='alpha2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23nubes2)' opacity='0.6'/%3E%3Crect width='100%25' height='100%25' filter='url(%23nubes1)' opacity='0.96'/%3E%3C/svg%3E"),
+linear-gradient(180deg, #4a94de 0%, #73b3ee 48%, #9dcdf7 100%);
+background-size: cover, 100% 100%;
+background-position: center top, center top;
 background-attachment: fixed;
 }
 
 a {
-color: #1565c0;
+color: #1659b5;
 text-decoration: none;
 }
 
@@ -42,33 +46,37 @@ color: #e8458b;
 text-decoration: underline;
 }
 
+a.activo {
+color: #e8458b;
+font-weight: bold;
+}
+
+h2, h3, p, ul {
+margin-top: 0;
+}
+
 hr {
 border: 0;
-border-top: 1px dotted #7cc4f5;
+border-top: 1px dotted #7bb8ee;
 margin: 10px 0;
 }
 
-h1, h2, h3, p, ul {
-margin: 0;
-padding: 0;
-}
-
-/* ---------- Cabecera ---------- */
+/* ---------- Cabecera y Logo ---------- */
 #cabecera {
 text-align: center;
-margin: 4px auto 14px;
+margin: 4px 0 16px;
 }
 
 #logo {
 font-family: 'Baloo 2', 'Arial Rounded MT Bold', sans-serif;
-font-size: 40px;
+font-size: 42px;
 font-weight: 800;
 color: #1976d2;
 letter-spacing: -1px;
 text-decoration: none;
 text-shadow:
 0 2px 0 #0d47a1,
-0 4px 10px rgba(255, 255, 255, 0.9);
+0 3px 8px rgba(10, 50, 110, 0.35);
 display: inline-block;
 line-height: 1;
 }
@@ -78,45 +86,50 @@ color: #2196f3;
 text-decoration: none;
 }
 
-/* ---------- Layout 3 columnas ---------- */
+/* ---------- Distribución de 3 columnas ---------- */
 #contenedor {
-display: flex;
-align-items: flex-start;
-gap: 14px;
-max-width: 1120px;
+max-width: 1060px;
 margin: 0 auto;
+display: grid;
+grid-template-columns: 210px minmax(0, 1fr) 210px;
+gap: 14px;
+align-items: start;
 }
 
-#columna-izquierda {
+#columna-izquierda,
+#columna-derecha {
 width: 210px;
-flex-shrink: 0;
-}
-
-#centro {
-flex: 1;
 min-width: 0;
 }
 
-#columna-derecha {
-width: 210px;
-flex-shrink: 0;
+#centro {
+min-width: 0;
 }
 
 /* ---------- Cajas y paneles ---------- */
 #calendario,
 #busqueda,
 #tableros,
-#panel-usuario,
+#panel-usuario {
+background: rgba(158, 212, 253, 0.78);
+border: 1px solid #2f8de4;
+border-radius: 4px;
+box-shadow: 0 1px 4px rgba(20, 85, 165, 0.3);
+margin-bottom: 12px;
+overflow: hidden;
+padding-bottom: 10px;
+}
+
 #crear,
 #info-tablero,
 #feed,
 #hilo,
 .panel-centro-caja,
 #mp-chat-box {
-background: rgba(232, 246, 255, 0.92);
+background: rgba(235, 247, 255, 0.90);
 border: 1px solid #2f8de4;
 border-radius: 4px;
-box-shadow: 0 1px 4px rgba(30, 100, 190, 0.35);
+box-shadow: 0 1px 4px rgba(20, 85, 165, 0.3);
 margin-bottom: 12px;
 overflow: hidden;
 }
@@ -128,35 +141,75 @@ overflow: hidden;
 #feed > h2,
 .panel-centro-caja > h2,
 #mp-chat-box > h2 {
-background: #62bdfa;
-border-bottom: 1px dotted #ffffff;
+background-color: #5cb8f6;
+background-image: radial-gradient(circle at 6px 100%, rgba(235, 247, 255, 0.85) 3px, transparent 3.5px);
+background-size: 12px 6px;
+background-repeat: repeat-x;
+background-position: bottom;
 color: #ffffff;
 font-size: 11px;
 font-weight: bold;
 letter-spacing: 3px;
 text-align: center;
-text-shadow: 0 1px 1px rgba(20, 90, 170, 0.6);
-padding: 4px 6px;
+text-shadow: 0 1px 1px rgba(20, 90, 170, 0.65);
+padding: 4px 6px 7px;
 margin-bottom: 8px;
 }
 
-#calendario,
-#busqueda,
-#tableros,
-#panel-usuario {
-padding-bottom: 10px;
+/* ---------- Formularios e inputs ---------- */
+input[type="text"],
+input[type="password"],
+textarea {
+width: 100%;
+font-family: inherit;
+font-size: 12px;
+color: #163b69;
+background: #ffffff;
+border: 1px solid #4ba0e8;
+border-radius: 3px;
+padding: 5px 7px;
+}
+
+input[type="text"]:focus,
+input[type="password"]:focus,
+textarea:focus {
+outline: none;
+border-color: #1976d2;
+box-shadow: 0 0 0 2px rgba(47, 141, 228, 0.25);
+}
+
+button {
+font-family: inherit;
+font-size: 11px;
+font-weight: bold;
+color: #ffffff;
+background: linear-gradient(180deg, #6cc4ff 0%, #2f8de4 100%);
+border: 1px solid #1d6ec2;
+border-radius: 3px;
+padding: 4px 12px;
+cursor: pointer;
+text-shadow: 0 1px 1px rgba(15, 70, 140, 0.5);
+}
+
+button:hover {
+background: linear-gradient(180deg, #82ceff 0%, #3b9af0 100%);
+}
+
+button:disabled {
+opacity: 0.6;
+cursor: default;
 }
 
 /* ---------- Calendario ---------- */
 #cal-titulo {
 text-align: center;
 font-weight: bold;
-color: #163b69;
 margin-bottom: 6px;
+color: #123c73;
 }
 
 #cal-tabla {
-width: 186px;
+width: 90%;
 margin: 0 auto 6px;
 border-collapse: collapse;
 text-align: center;
@@ -164,18 +217,18 @@ font-size: 11px;
 }
 
 #cal-tabla th {
-color: #1565c0;
-font-weight: bold;
+color: #123c73;
 padding: 2px 0;
+font-weight: bold;
 }
 
 #cal-tabla td {
-padding: 2px;
-color: #4f79a8;
+padding: 2px 0;
+color: #1a4b84;
 }
 
 #cal-tabla td.fuera {
-color: #93bce4;
+color: #6a99c9;
 }
 
 #cal-tabla td.hoy {
@@ -186,7 +239,8 @@ font-weight: bold;
 }
 
 #cal-tabla td.seleccionado {
-background: #62bdfa;
+background: #e8458b;
+color: #ffffff;
 border-radius: 2px;
 }
 
@@ -195,14 +249,14 @@ color: #ffffff;
 }
 
 #cal-tabla td a {
-display: block;
 font-weight: bold;
-color: #0d47a1;
+text-decoration: underline;
 }
 
 #cal-nav {
 text-align: center;
 font-size: 10px;
+margin-bottom: 0;
 }
 
 /* ---------- Búsqueda ---------- */
@@ -213,117 +267,27 @@ padding: 0 10px;
 #form-busqueda label {
 display: block;
 margin-bottom: 4px;
-color: #163b69;
-}
-
-#q {
-width: 100%;
-margin-bottom: 6px;
-}
-
-/* ---------- Formularios e inputs ---------- */
-input[type="text"],
-input[type="password"],
-textarea {
-font-family: inherit;
-font-size: 12px;
-color: #163b69;
-background: #ffffff;
-border: 1px solid #5aa7e8;
-border-radius: 3px;
-padding: 4px 6px;
-}
-
-input[type="text"]:focus,
-input[type="password"]:focus,
-textarea:focus {
-outline: none;
-border-color: #1976d2;
-box-shadow: 0 0 3px rgba(33, 150, 243, 0.5);
-}
-
-button {
-font-family: inherit;
 font-size: 11px;
-font-weight: bold;
-color: #ffffff;
-background: linear-gradient(180deg, #6cc4fc 0%, #2b8be6 100%);
-border: 1px solid #1c6ec4;
-border-radius: 3px;
-padding: 4px 12px;
-cursor: pointer;
-text-shadow: 0 1px 1px rgba(15, 70, 140, 0.5);
 }
 
-button:hover {
-background: linear-gradient(180deg, #7eceff 0%, #3898f2 100%);
-}
-
-button:disabled {
-opacity: 0.6;
-cursor: not-allowed;
-}
-
-/* ---------- Columna derecha: tableros y sesión ---------- */
-#orden-tableros {
-text-align: center;
-font-size: 11px;
+#form-busqueda input {
 margin-bottom: 6px;
-}
-
-#orden-tableros a.activo {
-color: #e8458b;
-font-weight: bold;
-text-decoration: underline;
-}
-
-#lista-tableros {
-list-style: none;
-padding: 0 10px;
-}
-
-#lista-tableros li {
-padding: 2px 0;
-overflow-wrap: anywhere;
-}
-
-#lista-tableros a.activo {
-color: #e8458b;
-font-weight: bold;
-}
-
-#panel-usuario p {
-margin: 5px 10px;
-text-align: center;
-}
-
-#link-chats.activo {
-color: #e8458b;
-font-weight: bold;
-}
-
-#form-admin {
-display: flex;
-flex-wrap: wrap;
-gap: 4px;
-justify-content: center;
-padding: 4px 10px 0;
-}
-
-#form-admin input {
-width: 100%;
 }
 
 /* ---------- Barra [ crear ] ---------- */
 #crear summary {
-background: #62bdfa;
+background-color: #5cb8f6;
+background-image: radial-gradient(circle at 6px 100%, rgba(235, 247, 255, 0.85) 3px, transparent 3.5px);
+background-size: 12px 6px;
+background-repeat: repeat-x;
+background-position: bottom;
 color: #ffffff;
 font-size: 11px;
 font-weight: bold;
 letter-spacing: 3px;
 text-align: center;
-text-shadow: 0 1px 1px rgba(20, 90, 170, 0.6);
-padding: 5px 8px;
+text-shadow: 0 1px 1px rgba(20, 90, 170, 0.65);
+padding: 5px 8px 8px;
 cursor: pointer;
 list-style: none;
 }
@@ -336,111 +300,98 @@ display: none;
 border-bottom: 1px dotted #ffffff;
 }
 
-#form-crear,
-#form-responder {
+#form-crear {
 padding: 10px 12px;
-display: flex;
-flex-direction: column;
-gap: 6px;
-}
-
-#form-crear label,
-#form-responder label {
-display: flex;
-flex-direction: column;
-gap: 3px;
-font-weight: bold;
-font-size: 11px;
 }
 
 #tipo-creacion {
+margin-bottom: 8px;
 display: flex;
 gap: 14px;
+}
+
+#form-crear > label,
+#form-responder > label {
+display: block;
+margin-bottom: 8px;
 font-size: 11px;
 }
 
-#tipo-creacion label {
-flex-direction: row;
-align-items: center;
-gap: 4px;
-font-weight: normal;
-cursor: pointer;
+#form-crear > label input,
+#form-crear > label textarea,
+#form-responder > label input,
+#form-responder > label textarea {
+margin-top: 3px;
 }
 
 /* ---------- Filtro activo ---------- */
 #filtro {
-background: rgba(255, 255, 255, 0.85);
+background: rgba(235, 247, 255, 0.92);
 border: 1px solid #2f8de4;
-border-radius: 3px;
-padding: 5px 10px;
-margin-bottom: 10px;
+border-radius: 4px;
+padding: 6px 12px;
+margin-bottom: 12px;
 display: flex;
 justify-content: space-between;
 align-items: center;
+font-size: 11px;
 }
 
-/* ---------- Cabecera de tablero ---------- */
-#info-tablero .cuerpo {
-padding: 10px 12px;
-}
-
-#info-tablero h2 {
-font-size: 16px;
-color: #0d47a1;
-margin-bottom: 4px;
-}
-
-.tablero-banner {
-max-width: 100%;
-max-height: 180px;
-display: block;
-margin-bottom: 8px;
-border: 1px solid #2f8de4;
-border-radius: 3px;
-}
-
-/* ---------- Feed y posts ---------- */
+/* ---------- Feed y Posts ---------- */
 #lista-posts,
 #resultados-tableros {
-padding: 4px 12px 10px;
+padding: 4px 12px 12px;
+}
+
+#resultados-tableros:empty {
+display: none;
 }
 
 .sub-titulo {
 font-size: 11px;
-color: #1565c0;
+color: #2f8de4;
+text-transform: lowercase;
 margin: 6px 0;
 }
 
 .tablero-resultado {
-padding: 6px 0;
+background: rgba(255, 255, 255, 0.7);
+border: 1px dotted #6ab2ee;
+border-radius: 3px;
+padding: 6px 8px;
+margin-bottom: 6px;
 }
 
 .post {
 display: flex;
-gap: 10px;
+gap: 12px;
 padding: 6px 0;
-align-items: flex-start;
 }
 
 .post-thumb {
-flex-shrink: 0;
+flex: 0 0 110px;
 }
 
 .post-thumb img {
-width: 96px;
-height: 96px;
+width: 110px;
+height: 110px;
 object-fit: cover;
-border: 1px solid #2f8de4;
+border: 1px solid #5cb8f6;
 border-radius: 2px;
 display: block;
 background: transparent;
 }
 
+.post-completo .post-thumb {
+flex: 0 0 auto;
+max-width: 240px;
+}
+
 .post-completo .post-thumb img {
 width: auto;
-height: auto;
 max-width: 240px;
-max-height: 240px;
+height: auto;
+max-height: 300px;
 object-fit: contain;
 }
 
@@ -457,7 +408,7 @@ overflow-wrap: anywhere;
 
 .post-meta {
 font-size: 11px;
-color: #4f79a8;
+color: #3d6ea8;
 margin-bottom: 6px;
 }
 
@@ -468,23 +419,149 @@ color: #1c8a4a;
 .contenido {
 white-space: pre-wrap;
 overflow-wrap: anywhere;
-word-break: break-word;
 margin-bottom: 6px;
 }
 
 .post-respuestas {
 margin-left: 8px;
 font-size: 11px;
-color: #4f79a8;
+color: #3d6ea8;
 }
 
 .vacio {
 text-align: center;
-color: #4f79a8;
-padding: 12px 8px;
+color: #3d6ea8;
+padding: 8px;
+margin-bottom: 0;
 }
 
-/* ---------- Botones de acción en posts ---------- */
+/* ---------- Info del tablero ---------- */
+#info-tablero .cuerpo {
+padding: 12px;
+}
+
+.tablero-banner {
+max-width: 100%;
+max-height: 160px;
+border: 1px solid #5cb8f6;
+margin-bottom: 8px;
+display: block;
+}
+
+/* ---------- Paginación ---------- */
+#paginacion {
+background: rgba(235, 247, 255, 0.92);
+border: 1px solid #2f8de4;
+border-radius: 4px;
+padding: 6px 10px;
+text-align: center;
+margin-bottom: 12px;
+}
+
+#paginacion a,
+#paginacion strong {
+margin: 0 4px;
+}
+
+/* ---------- Vista de hilo individual ---------- */
+#hilo {
+padding: 10px 12px 12px;
+}
+
+#volver {
+display: inline-block;
+margin-bottom: 8px;
+font-size: 11px;
+}
+
+#hilo-respuestas {
+margin-top: 8px;
+}
+
+.comentario {
+margin-bottom: 8px;
+}
+
+.respuesta {
+background: rgba(206, 234, 255, 0.72);
+border: 1px solid #7abdf2;
+border-radius: 3px;
+padding: 7px 10px;
+margin-bottom: 6px;
+}
+
+.respuesta img {
+max-width: 220px;
+max-height: 220px;
+border: 1px solid #5cb8f6;
+margin: 4px 0 6px;
+display: block;
+background: transparent;
+}
+
+.sub-respuestas {
+margin-left: 24px;
+}
+
+.respuesta .acciones {
+margin: 4px 0 0;
+font-size: 11px;
+clear: both;
+}
+
+#responder {
+margin-top: 10px;
+border-top: 1px dotted #5cb8f6;
+padding-top: 8px;
+}
+
+#responder summary {
+font-weight: bold;
+cursor: pointer;
+margin-bottom: 8px;
+color: #1659b5;
+}
+
+#responder-a {
+background: rgba(255, 255, 255, 0.75);
+border: 1px dotted #4ba0e8;
+border-radius: 3px;
+padding: 4px 8px;
+}
+
+/* ---------- Columna derecha: Tableros y Tu Sesión ---------- */
+#orden-tableros {
+text-align: center;
+font-size: 11px;
+margin-bottom: 6px;
+}
+
+#lista-tableros {
+list-style: none;
+padding: 0 10px;
+margin: 0;
+}
+
+#lista-tableros li {
+padding: 2px 0;
+overflow-wrap: anywhere;
+}
+
+#panel-usuario p {
+margin: 5px 10px;
+text-align: center;
+font-size: 11px;
+}
+
+#form-admin {
+display: flex;
+flex-wrap: wrap;
+gap: 5px;
+justify-content: center;
+padding: 4px 10px 0;
+}
+
+/* ---------- Botones de moderación y solicitud ---------- */
 .btn-borrar {
 color: #c62828;
 margin-left: 8px;
@@ -497,108 +574,25 @@ color: #ff1744;
 
 .btn-conectar {
 color: #1c8a4a;
-margin-left: 8px;
-font-size: 11px;
-}
-
-/* ---------- Paginación ---------- */
-#paginacion {
-text-align: center;
-margin-bottom: 14px;
-}
-
-#paginacion a,
-#paginacion strong {
-margin: 0 3px;
-}
-
-/* ---------- Vista de hilo ---------- */
-#hilo {
-padding: 10px 12px;
-}
-
-#volver {
-display: inline-block;
-margin-bottom: 8px;
-}
-
-#hilo-respuestas {
-margin: 10px 0;
-}
-
-.comentario {
-margin-bottom: 8px;
-}
-
-.respuesta {
-background: rgba(255, 255, 255, 0.78);
-border: 1px solid #8ec6f5;
-border-radius: 3px;
-padding: 7px 10px;
-}
-
-.respuesta img {
-max-width: 180px;
-max-height: 180px;
-display: block;
-margin: 4px 0;
-border: 1px solid #2f8de4;
-border-radius: 2px;
-background: transparent;
-}
-
-.sub-respuestas {
-margin-left: 24px;
-margin-top: 5px;
-display: flex;
-flex-direction: column;
-gap: 5px;
-}
-
-.respuesta .acciones {
-margin: 4px 0 0;
-font-size: 11px;
-clear: both;
-}
-
-#responder {
-border-top: 1px dotted #7cc4f5;
-padding-top: 8px;
-}
-
-#responder summary {
-font-weight: bold;
-color: #1565c0;
-cursor: pointer;
-}
-
-#responder-a {
-background: rgba(255, 255, 255, 0.75);
-border: 1px dotted #2f8de4;
-border-radius: 3px;
-padding: 4px 8px;
+margin-left: 6px;
 font-size: 11px;
 }
 
 /* ---------- Pestaña dedicada de Chats Privados (#chats) ---------- */
 .chats-volver {
-margin: 0 0 8px;
-}
-
-.panel-centro-caja > h2,
-#mp-chat-box > h2 {
-margin-bottom: 0;
+margin-bottom: 8px;
+font-size: 11px;
 }
 
 .chats-bandeja-cuerpo {
-padding: 10px 12px;
+padding: 4px 12px 12px;
 }
 
 .mp-subtitulo {
 font-size: 11px;
 font-weight: bold;
-margin: 0 0 6px;
-color: #1565c0;
+margin: 6px 0 6px;
+color: #1659b5;
 }
 
 .mp-lista-chats {
@@ -608,67 +602,64 @@ gap: 6px;
 }
 
 .mp-item {
-background: rgba(255, 255, 255, 0.82);
-border: 1px dotted #2f8de4;
+background: rgba(255, 255, 255, 0.85);
+border: 1px solid #7abdf2;
 border-radius: 3px;
-padding: 5px 10px;
-margin-bottom: 6px;
-font-size: 12px;
-overflow-wrap: anywhere;
-word-break: break-word;
-}
-
-.mp-lista-chats .mp-item {
-margin-bottom: 0;
+padding: 5px 9px;
+margin-bottom: 4px;
+font-size: 11px;
 }
 
 .mp-chat-acciones-top {
 display: flex;
-justify-content: flex-end;
-gap: 10px;
-padding: 5px 12px;
-background: rgba(255, 255, 255, 0.65);
-border-bottom: 1px dotted #7cc4f5;
+justify-content: space-between;
+padding: 0 12px 6px;
 font-size: 11px;
 }
 
 #mp-chat-mensajes {
+background: rgba(255, 255, 255, 0.92);
+border: 1px solid #6ab2ee;
+border-radius: 3px;
 height: 360px;
 overflow-y: auto;
-padding: 10px 12px;
+overflow-x: hidden;
+padding: 10px;
+margin: 0 12px 8px;
 display: flex;
 flex-direction: column;
 gap: 8px;
-background: rgba(255, 255, 255, 0.45);
 }
 
 .mp-msg {
-max-width: 78%;
-padding: 6px 10px;
+max-width: 82%;
+padding: 7px 10px;
 border-radius: 4px;
 font-size: 12px;
+line-height: 1.4;
 white-space: pre-wrap;
-overflow-wrap: anywhere;
 word-break: break-word;
+overflow-wrap: anywhere;
 }
 
 .mp-msg.mio {
 align-self: flex-end;
-background: #d2f0ff;
-border: 1px solid #62bdfa;
+background: #dcf4ff;
+border: 1px solid #66b8f5;
 }
 
 .mp-msg.otro {
 align-self: flex-start;
-background: #e8f6ff;
-border: 1px solid #7cc4f5;
+background: rgba(242, 248, 255, 0.95);
+border: 1px solid #b5d8f7;
 }
 
 .mp-msg-autor {
 display: block;
 font-size: 10px;
 font-weight: bold;
-margin-bottom: 2px;
+margin-bottom: 3px;
+color: #3d6ea8;
 }
 
 .mp-msg.mio .mp-msg-autor {
@@ -676,25 +667,27 @@ color: #1c8a4a;
 }
 
 .mp-msg.otro .mp-msg-autor {
-color: #e8458b;
+color: #d6337c;
 }
 
-/* Imágenes en el chat (incluyendo PNGs sin fondo) */
+/* PNGs sin fondo visibles sin recuadro blanco */
 .mp-msg-img {
 display: block;
-max-width: 220px;
-max-height: 220px;
-margin-top: 5px;
-border: 1px solid #2f8de4;
+max-width: 240px;
+max-height: 240px;
+border: 1px solid #6ab2ee;
 border-radius: 3px;
-background: transparent;
+margin-top: 5px;
 cursor: pointer;
+background: transparent !important;
 }
 
 #mp-preview-box {
-padding: 5px 12px;
-background: rgba(255, 255, 255, 0.8);
-border-top: 1px dotted #7cc4f5;
+margin: 0 12px 6px;
+padding: 4px 8px;
+background: rgba(255, 255, 255, 0.85);
+border: 1px dotted #4ba0e8;
+border-radius: 3px;
 font-size: 11px;
 display: flex;
 justify-content: space-between;
@@ -702,36 +695,32 @@ align-items: center;
 }
 
 #form-mp-enviar {
-padding: 8px 12px 10px;
-border-top: 1px solid #7cc4f5;
-background: rgba(232, 246, 255, 0.95);
-display: flex;
-flex-direction: column;
-gap: 6px;
+padding: 0 12px 12px;
 }
 
-#mp-input {
-width: 100%;
+#form-mp-enviar textarea {
 resize: vertical;
 min-height: 44px;
-max-height: 110px;
+max-height: 120px;
+margin-bottom: 6px;
 }
 
 .mp-form-pie {
 display: flex;
 justify-content: space-between;
 align-items: center;
-font-size: 11px;
+gap: 8px;
 }
 
 .mp-form-izq {
 display: flex;
 align-items: center;
 gap: 10px;
+font-size: 11px;
 }
 
 #mp-contador {
-color: #4f79a8;
+color: #3d6ea8;
 }
 
 #mp-contador.limite {
@@ -742,11 +731,11 @@ font-weight: bold;
 /* ---------- Adaptación a pantallas chicas ---------- */
 @media (max-width: 820px) {
 #contenedor {
-flex-direction: column;
+grid-template-columns: 1fr;
 }
+
 #columna-izquierda,
-#columna-derecha,
-#centro {
+#columna-derecha {
 width: 100%;
 }
 }
