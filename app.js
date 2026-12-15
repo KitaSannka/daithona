@@ -1,6 +1,6 @@
 /* =====================================================
-   DAITHONA - public/app.js
-   Conectado al backend Node.js + Express + SQLite (/api)
+   DAITHONA - app.js
+   Conectado al backend con Tokens, Admin y Mensajes Privados
    ===================================================== */
 (function () {
   'use strict';
@@ -11,6 +11,19 @@
   var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
                'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
+  // Token único anónimo guardado en el navegador del usuario
+  function obtenerTokenUsuario() {
+    var t = localStorage.getItem('daithona_token');
+    if (!t || t.length < 16) {
+      t = 'tk_' + Date.now() + '_' + Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2);
+      localStorage.setItem('daithona_token', t);
+    }
+    return t;
+  }
+
+  var USER_TOKEN = obtenerTokenUsuario();
+  var adminKey = sessionStorage.getItem('daithona_admin_key') || '';
+
   var hoy = new Date();
   var estado = {
     respondiendoA: null,
@@ -20,11 +33,22 @@
     pagina: 1,
     mes: hoy.getMonth(),
     anio: hoy.getFullYear(),
-    cargando: true
+    cargando: true,
+    miId: null,
+    chatActivo: null,
+    pendientes: [],
+    contactos: []
   };
   var ambitoPrevio;
   var hiloActual;
   var datos = { posts: [], tableros: [] };
+  var intervaloChat = null;
+
+  function headersAuth(extra) {
+    var h = Object.assign({ 'x-user-token': USER_TOKEN }, extra || {});
+    if (adminKey) h['x-admin-key'] = adminKey;
+    return h;
+  }
 
   /* ---------- Comunicación con la API ---------- */
   async function cargarDatosDesdeServidor() {
@@ -42,26 +66,35 @@
       estado.cargando = false;
       render();
     }
+    cargarBandejaMP();
+  }
+
+  async function cargarBandejaMP() {
+    try {
+      var res = await fetch('/api/mp/bandeja', { headers: headersAuth() });
+      if (!res.ok) return;
+      var json = await res.json();
+      estado.miId = json.miId;
+      estado.pendientes = json.pendientes || [];
+      estado.contactos = json.contactos || [];
+      renderPanelUsuario();
+      renderPanelMP();
+    } catch (e) {}
   }
 
   function mostrarAviso(contenedor, mensaje, esError) {
     if (!contenedor) return;
     var previo = contenedor.querySelector('.aviso-sistema');
     if (previo) previo.remove();
-    var p = el('p', {
-      clase: 'aviso-sistema',
-      texto: mensaje
-    });
+    var p = el('p', { clase: 'aviso-sistema', texto: mensaje });
     p.style.padding = '8px 12px';
     p.style.margin = '8px 12px';
     p.style.borderRadius = '3px';
-    p.style.background = esError ? 'rgba(232, 69, 139, 0.15)' : 'rgba(255, 255, 255, 0.8)';
+    p.style.background = esError ? 'rgba(232, 69, 139, 0.15)' : 'rgba(255, 255, 255, 0.85)';
     p.style.border = esError ? '1px solid #e8458b' : '1px solid #2f8de4';
     p.style.color = esError ? '#b01c5c' : '#1d4f99';
     contenedor.prepend(p);
-    setTimeout(function () {
-      if (p.parentNode) p.remove();
-    }, 5000);
+    setTimeout(function () { if (p.parentNode) p.remove(); }, 5000);
   }
 
   function buscarPost(no) {
@@ -75,7 +108,6 @@
     var n = normalizar(titulo);
     return datos.tableros.some(function (t) { return normalizar(t.titulo) === n; });
   }
-  // popularidad = posts del tablero + sus respuestas
   function actividad(t) {
     var n = 0;
     postsDe(t.no).forEach(function (p) { n += 1 + p.respuestas.length; });
@@ -111,7 +143,7 @@
            ' ' + dosD(d.getHours()) + ':' + dosD(d.getMinutes());
   }
 
-  /* ---------- Rutas (según el #hash de la URL) ---------- */
+  /* ---------- Rutas ---------- */
   function ruta() {
     var h = location.hash.replace('#', ''), m;
     if ((m = /^hilo-(\d+)$/.exec(h))) {
@@ -143,10 +175,94 @@
     $('q').value = '';
   }
 
+  /* ---------- Acciones de Borrado y Solicitud MP ---------- */
+  async function borrarItem(tipo, no, postPadreNo) {
+    try {
+      var url = tipo === 'tablero' ? '/api/tableros/' + no :
+                tipo === 'post' ? '/api/posts/' + no :
+                '/api/respuestas/' + no;
+      var res = await fetch(url, { method: 'DELETE', headers: headersAuth() });
+      var data = await res.json();
+      if (!res.ok) {
+        mostrarAviso($('centro'), data.error || 'no se pudo borrar.', true);
+        return;
+      }
+      if (tipo === 'tablero') {
+        datos.tableros = datos.tableros.filter(function (t) { return t.no !== no; });
+        datos.posts = datos.posts.filter(function (p) { return p.tablero !== no; });
+        ir('');
+      } else if (tipo === 'post') {
+        datos.posts = datos.posts.filter(function (p) { return p.no !== no; });
+        volverAlListado();
+      } else {
+        var p = buscarPost(postPadreNo);
+        if (p) p.respuestas = p.respuestas.filter(function (r) { return r.no !== no; });
+        render();
+      }
+    } catch (e) {
+      mostrarAviso($('centro'), 'error de red al borrar.', true);
+    }
+  }
+
+  async function enviarSolicitudMP(paraId) {
+    var miNombre = ($('nombre') && $('nombre').value.trim()) ||
+                   ($('r-nombre') && $('r-nombre').value.trim()) || 'anónimo';
+    try {
+      var res = await fetch('/api/mp/solicitar', {
+        method: 'POST',
+        headers: headersAuth({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ paraId: paraId, miNombre: miNombre })
+      });
+      var data = await res.json();
+      mostrarAviso($('centro'), data.mensaje || data.error, !res.ok);
+      cargarBandejaMP();
+    } catch (e) {
+      mostrarAviso($('centro'), 'error al enviar solicitud.', true);
+    }
+  }
+
   /* ---------- Dibujar ---------- */
-  function meta(texto, nombre, fecha, no) {
-    return el('p', { clase: 'post-meta' },
-      ['por ', el('strong', { texto: nombre }), ' · ' + formatoFecha(fecha) + ' · No.' + no]);
+  function meta(nombre, autorId, fecha, no, tipoItem, postPadreNo) {
+    var partes = [
+      'por ',
+      el('strong', { texto: nombre }),
+      autorId ? el('span', { clase: 'user-id', texto: '#' + autorId }) : '',
+      ' · ' + formatoFecha(fecha) + ' · no.' + no
+    ];
+
+    // Botón para mandar solicitud de chat privado si es otro usuario
+    if (autorId && estado.miId && autorId !== estado.miId) {
+      var btnCon = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp ]' });
+      btnCon.addEventListener('click', function (e) {
+        e.preventDefault();
+        enviarSolicitudMP(autorId);
+      });
+      partes.push(btnCon);
+    }
+
+    // Botón [ borrar ] si es el autor del mensaje o si eres Administrador
+    var puedeBorrar = Boolean(adminKey) || (autorId && estado.miId && autorId === estado.miId);
+    if (puedeBorrar && tipoItem) {
+      var btnDel = el('a', { href: '#', clase: 'btn-borrar', texto: '[ borrar ]' });
+      btnDel.addEventListener('click', function (e) {
+        e.preventDefault();
+        if (btnDel.dataset.confirmado === '1') {
+          borrarItem(tipoItem, no, postPadreNo);
+        } else {
+          btnDel.dataset.confirmado = '1';
+          btnDel.textContent = '[ ¿seguro? clic de nuevo ]';
+          setTimeout(function () {
+            if (btnDel.parentNode) {
+              btnDel.dataset.confirmado = '';
+              btnDel.textContent = '[ borrar ]';
+            }
+          }, 3500);
+        }
+      });
+      partes.push(btnDel);
+    }
+
+    return el('p', { clase: 'post-meta' }, partes);
   }
 
   function render() {
@@ -157,6 +273,7 @@
     renderTableros(r);
     renderCalendario(r);
     renderInfoTablero(r);
+    renderPanelUsuario();
 
     $('hilo').hidden = !enHilo;
     $('crear').hidden = enHilo;
@@ -170,6 +287,118 @@
       renderFeed(r);
       renderFiltro();
     }
+  }
+
+  function renderPanelUsuario() {
+    if ($('mi-id-texto')) {
+      $('mi-id-texto').textContent = estado.miId ? '#' + estado.miId : 'cargando...';
+    }
+    var est = $('estado-admin');
+    if (!est) return;
+    est.innerHTML = '';
+    if (adminKey) {
+      est.appendChild(el('strong', { texto: 'modo admin activo ' }));
+      var salir = el('a', { href: '#', texto: '[ salir ]' });
+      salir.addEventListener('click', function (e) {
+        e.preventDefault();
+        adminKey = '';
+        sessionStorage.removeItem('daithona_admin_key');
+        render();
+      });
+      est.appendChild(salir);
+    } else {
+      var entrar = el('a', { href: '#', texto: '[ entrar como admin ]' });
+      entrar.addEventListener('click', function (e) {
+        e.preventDefault();
+        $('form-admin').hidden = false;
+        $('admin-pass').focus();
+      });
+      est.appendChild(entrar);
+    }
+  }
+
+  function renderPanelMP() {
+    var solDiv = $('mp-solicitudes');
+    var conDiv = $('mp-contactos');
+    if (!solDiv || !conDiv) return;
+
+    solDiv.innerHTML = '';
+    if (estado.pendientes.length) {
+      solDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'solicitudes (' + estado.pendientes.length + '):' }));
+      estado.pendientes.forEach(function (s) {
+        var btnOk = el('a', { href: '#', texto: '[ aceptar ]' });
+        btnOk.addEventListener('click', async function (e) {
+          e.preventDefault();
+          await fetch('/api/mp/solicitudes/' + s.id + '/responder', {
+            method: 'POST',
+            headers: headersAuth({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ accion: 'aceptar' })
+          });
+          cargarBandejaMP();
+        });
+
+        var btnNo = el('a', { href: '#', clase: 'btn-borrar', texto: '[ rechazar ]' });
+        btnNo.addEventListener('click', async function (e) {
+          e.preventDefault();
+          await fetch('/api/mp/solicitudes/' + s.id + '/responder', {
+            method: 'POST',
+            headers: headersAuth({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ accion: 'rechazar' })
+          });
+          cargarBandejaMP();
+        });
+
+        solDiv.appendChild(el('div', { clase: 'mp-item' }, [
+          el('span', { texto: s.de_nombre + ' (#' + s.de_id + ') ' }),
+          btnOk, ' ', btnNo
+        ]));
+      });
+    }
+
+    conDiv.innerHTML = '';
+    if (!estado.contactos.length) {
+      conDiv.appendChild(el('p', { clase: 'vacio', texto: 'sin contactos mp aún.' }));
+    } else {
+      conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'chats activos:' }));
+      estado.contactos.forEach(function (c) {
+        var a = el('a', { href: '#', texto: 'abrir chat: ' + c.etiqueta });
+        a.addEventListener('click', function (e) {
+          e.preventDefault();
+          abrirChatMP(c.otro_id, c.etiqueta);
+        });
+        conDiv.appendChild(el('div', { clase: 'mp-item' }, [a]));
+      });
+    }
+  }
+
+  async function abrirChatMP(otroId, etiqueta) {
+    estado.chatActivo = otroId;
+    $('mp-chat-box').hidden = false;
+    $('mp-chat-titulo').textContent = etiqueta;
+    await refrescarMensajesChat();
+    if (intervaloChat) clearInterval(intervaloChat);
+    intervaloChat = setInterval(function () {
+      if (estado.chatActivo) refrescarMensajesChat();
+    }, 4000);
+  }
+
+  async function refrescarMensajesChat() {
+    if (!estado.chatActivo) return;
+    try {
+      var res = await fetch('/api/mp/chat/' + estado.chatActivo, { headers: headersAuth() });
+      if (!res.ok) return;
+      var data = await res.json();
+      var caja = $('mp-chat-mensajes');
+      caja.innerHTML = '';
+      (data.mensajes || []).forEach(function (m) {
+        var esMio = m.de_id === estado.miId;
+        caja.appendChild(el('div', { clase: 'mp-msg ' + (esMio ? 'mio' : 'otro') }, [
+          el('strong', { texto: (esMio ? 'tú' : '#' + m.de_id) + ': ' }),
+          m.contenido
+        ]));
+      });
+      caja.scrollTop = caja.scrollHeight;
+    } catch (e) {}
   }
 
   function renderTableros(r) {
@@ -210,8 +439,7 @@
     var cuerpo = el('div', { clase: 'cuerpo' });
     if (t.thumb) cuerpo.appendChild(el('img', { src: t.thumb, alt: '', clase: 'tablero-banner' }));
     cuerpo.appendChild(el('h2', { texto: t.titulo }));
-    cuerpo.appendChild(el('p', { clase: 'post-meta' },
-      ['creado por ', el('strong', { texto: t.nombre }), ' · ' + formatoFecha(t.fecha) + ' · no.' + t.no]));
+    cuerpo.appendChild(meta(t.nombre, t.autor_id, t.fecha, t.no, 'tablero'));
     cuerpo.appendChild(el('p', { clase: 'contenido', texto: t.descripcion }));
     cuerpo.appendChild(el('p', {}, [el('a', { href: '#', texto: '< ir al foro libre' })]));
     c.appendChild(cuerpo);
@@ -273,7 +501,7 @@
     }
     art.appendChild(el('div', { clase: 'post-info' }, [
       el('h3', {}, [el('a', { href: '#hilo-' + p.no, texto: p.titulo })]),
-      meta('', p.nombre, p.fecha, p.no),
+      meta(p.nombre, p.autor_id, p.fecha, p.no, 'post'),
       el('p', { clase: 'post-resumen contenido', texto: resumen }),
       el('p', {}, [
         el('a', { href: '#hilo-' + p.no, texto: '[ responder ]' }),
@@ -417,7 +645,7 @@
     }
     art.appendChild(el('div', { clase: 'post-info' }, [
       el('h3', { texto: p.titulo }),
-      meta('', p.nombre, p.fecha, p.no),
+      meta(p.nombre, p.autor_id, p.fecha, p.no, 'post'),
       el('p', { clase: 'contenido', texto: p.contenido })
     ]));
     cont.appendChild(art);
@@ -425,7 +653,9 @@
     var resp = $('hilo-respuestas');
     resp.innerHTML = '';
     function crearRespuesta(x, esPrincipal) {
-      var d = el('div', { clase: 'respuesta', id: 'r-' + x.no }, [meta('', x.nombre, x.fecha, x.no)]);
+      var d = el('div', { clase: 'respuesta', id: 'r-' + x.no }, [
+        meta(x.nombre, x.autor_id, x.fecha, x.no, 'respuesta', p.no)
+      ]);
       if (x.imagen) d.appendChild(el('img', { src: x.imagen, alt: '' }));
       d.appendChild(el('p', { clase: 'contenido', texto: x.contenido }));
       if (esPrincipal) {
@@ -455,14 +685,12 @@
     render();
   });
 
-  // Logo -> inicio
   $('logo').addEventListener('click', function (e) {
     e.preventDefault();
     limpiarFiltros();
     ir('');
   });
 
-  // Calendario: navegar meses
   $('cal-anterior').addEventListener('click', function (e) {
     e.preventDefault();
     estado.mes--;
@@ -483,7 +711,6 @@
     renderCalendario(ruta());
   });
 
-  // Tableros: más recientes / más populares
   Array.prototype.forEach.call(document.querySelectorAll('#orden-tableros a'), function (a) {
     a.addEventListener('click', function (e) {
       e.preventDefault();
@@ -492,7 +719,6 @@
     });
   });
 
-  // Búsqueda
   $('form-busqueda').addEventListener('submit', function (e) {
     e.preventDefault();
     estado.texto = $('q').value.trim().toLowerCase();
@@ -500,14 +726,62 @@
     volverAlListado();
   });
 
-  // Quitar filtro
   $('quitar-filtro').addEventListener('click', function (e) {
     e.preventDefault();
     limpiarFiltros();
     render();
   });
 
-  // Crear post o tablero (envío multipart/form-data al servidor)
+  // Formulario de Admin
+  if ($('form-admin')) {
+    $('cancelar-admin').addEventListener('click', function (e) {
+      e.preventDefault();
+      $('form-admin').hidden = true;
+    });
+
+    $('form-admin').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var clave = $('admin-pass').value;
+      var res = await fetch('/api/admin/verificar', {
+        method: 'POST',
+        headers: { 'x-admin-key': clave }
+      });
+      if (res.ok) {
+        adminKey = clave;
+        sessionStorage.setItem('daithona_admin_key', clave);
+        $('form-admin').hidden = true;
+        $('admin-pass').value = '';
+        render();
+      } else {
+        mostrarAviso($('panel-usuario'), 'clave incorrecta.', true);
+      }
+    });
+  }
+
+  // Enviar mensaje privado
+  if ($('form-mp-enviar')) {
+    $('mp-cerrar-chat').addEventListener('click', function (e) {
+      e.preventDefault();
+      estado.chatActivo = null;
+      $('mp-chat-box').hidden = true;
+    });
+
+    $('form-mp-enviar').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (!estado.chatActivo) return;
+      var txt = $('mp-input').value.trim();
+      if (!txt) return;
+      $('mp-input').value = '';
+      await fetch('/api/mp/chat/' + estado.chatActivo, {
+        method: 'POST',
+        headers: headersAuth({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ contenido: txt })
+      });
+      refrescarMensajesChat();
+    });
+  }
+
+  // Crear post o tablero
   $('form-crear').addEventListener('submit', async function (e) {
     e.preventDefault();
     var f = e.target;
@@ -543,7 +817,11 @@
       if (tipo === 'post' && r.tablero) formData.append('tablero', r.tablero);
 
       var endpoint = tipo === 'tablero' ? '/api/tableros' : '/api/posts';
-      var res = await fetch(endpoint, { method: 'POST', body: formData });
+      var res = await fetch(endpoint, {
+        method: 'POST',
+        headers: headersAuth(),
+        body: formData
+      });
       var data = await res.json();
 
       if (!res.ok) {
@@ -572,7 +850,7 @@
     }
   });
 
-  // Responder a un hilo (envío multipart/form-data al servidor)
+  // Responder a un hilo
   $('form-responder').addEventListener('submit', async function (e) {
     e.preventDefault();
     var f = e.target;
@@ -601,6 +879,7 @@
 
       var res = await fetch('/api/posts/' + r.post.no + '/respuestas', {
         method: 'POST',
+        headers: headersAuth(),
         body: formData
       });
       var data = await res.json();
@@ -626,20 +905,18 @@
     }
   });
 
-  // Cancelar "responder a un comentario"
   $('cancelar-respuesta').addEventListener('click', function (e) {
     e.preventDefault();
     estado.respondiendoA = null;
     actualizarIndicador();
   });
 
-  // Quitar el aviso de "nombre repetido" al corregir
   function limpiarValidez() { $('titulo').setCustomValidity(''); }
   $('titulo').addEventListener('input', limpiarValidez);
   Array.prototype.forEach.call($('form-crear').elements.tipo, function (rb) {
     rb.addEventListener('change', limpiarValidez);
   });
 
-  // Arrancar cargando datos desde el servidor
   cargarDatosDesdeServidor();
+  setInterval(cargarBandejaMP, 10000);
 })();
