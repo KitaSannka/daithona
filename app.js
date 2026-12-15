@@ -1,8 +1,7 @@
 /* =====================================================
-   DAITHONA - app.js (v2.3 Completo)
-   Cuentas permanentes opcionales, modo invitado, perfiles
-   públicos con banner/avatar/posteos, privacidad,
-   moderación vinculada a cuenta admin y chats privados.
+   DAITHONA - app.js (v2.5 Completo)
+   Navegación bajo calendario, buscador de usuarios para
+   agregar amigos, chats y privacidad de cuenta/solicitudes.
    ===================================================== */
 (function () {
   'use strict';
@@ -16,7 +15,6 @@
     'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
   ];
 
-  // Token único anónimo almacenado en localStorage
   function obtenerTokenUsuario() {
     var t = localStorage.getItem('daithona_token');
     if (!t || t.length < 16) {
@@ -42,12 +40,15 @@
     miId: null,
     cuenta: null,
     verMiId: false,
-    ocultarMp: false,
+    ocultarSolicitudes: false,
+    cuentaPrivada: false,
     chatActivo: null,
     chatTitulo: '',
     pendientes: [],
     contactos: [],
     ultimoMsgGlobalVisto: Number(localStorage.getItem('daithona_last_mp_seen') || 0),
+    usuariosBuscados: null,
+    buscandoUsuarios: false,
     perfilData: null,
     perfilCargando: false,
     editandoPerfil: false,
@@ -210,7 +211,8 @@
       var json = await res.json();
       estado.miId = json.miId;
       estado.cuenta = json.cuenta || null;
-      estado.ocultarMp = Boolean(json.ocultarMp);
+      estado.ocultarSolicitudes = Boolean(json.ocultarSolicitudes);
+      estado.cuentaPrivada = Boolean(json.cuentaPrivada);
       estado.pendientes = json.pendientes || [];
       estado.contactos = json.contactos || [];
 
@@ -265,6 +267,9 @@
     if (h === 'chats') {
       return { vista: 'chats', tablero: null };
     }
+    if (h === 'amigos') {
+      return { vista: 'amigos', tablero: null };
+    }
     if (h === 'acceso') {
       return { vista: 'acceso', tablero: null };
     }
@@ -295,7 +300,7 @@
   function volverAlListado() {
     var r = ruta();
     if (r.vista === 'hilo') ir(r.tablero ? 'tablero-' + r.tablero : '');
-    else if (r.vista === 'chats' || r.vista === 'perfil' || r.vista === 'acceso' || r.vista === 'admin-db') ir('');
+    else if (r.vista === 'chats' || r.vista === 'amigos' || r.vista === 'perfil' || r.vista === 'acceso' || r.vista === 'admin-db') ir('');
     else render();
   }
 
@@ -307,7 +312,7 @@
     if ($('btn-limpiar-q')) $('btn-limpiar-q').hidden = true;
   }
 
-  /* ---------- Acciones de Borrado y Solicitudes MP ---------- */
+  /* ---------- Acciones de Borrado y Solicitudes de Amistad ---------- */
   async function borrarItem(tipo, no, postPadreNo) {
     try {
       var url = tipo === 'tablero' ? '/api/tableros/' + no :
@@ -336,7 +341,7 @@
     }
   }
 
-  async function enviarSolicitudMP(tipo, no, username) {
+  async function enviarSolicitudAmistad(tipo, no, username) {
     var miNombre = estado.cuenta
       ? '@' + estado.cuenta.username
       : (($('nombre') && $('nombre').value.trim()) ||
@@ -353,8 +358,11 @@
       var data = await res.json();
       mostrarAviso($('centro'), data.mensaje || data.error, !res.ok);
       cargarBandejaMP();
+      if (ruta().vista === 'amigos') {
+        buscarUsuariosEnServidor($('input-buscar-usuario') ? $('input-buscar-usuario').value : '');
+      }
     } catch (e) {
-      mostrarAviso($('centro'), 'error al enviar solicitud.', true);
+      mostrarAviso($('centro'), 'error al enviar solicitud de amistad.', true);
     }
   }
 
@@ -378,7 +386,7 @@
     return btnDel;
   }
 
-  /* ---------- Metadatos compactos con enlace a perfil si tiene cuenta ---------- */
+  /* ---------- Metadatos compactos ---------- */
   function meta(item, no) {
     var autorNodo;
     if (item.autor_username) {
@@ -417,17 +425,21 @@
       ambitoPrevio = r.tablero;
     }
     var enChats = r.vista === 'chats';
+    var enAmigos = r.vista === 'amigos';
     var enPerfil = r.vista === 'perfil';
     var enAcceso = r.vista === 'acceso';
     var enAdminDb = r.vista === 'admin-db';
     var enHilo = r.vista === 'hilo';
-    var enListado = !enChats && !enPerfil && !enAcceso && !enAdminDb && !enHilo;
+    var enListado = !enChats && !enAmigos && !enPerfil && !enAcceso && !enAdminDb && !enHilo;
 
     if ($('nav-foro')) $('nav-foro').className = enListado ? 'activo' : '';
     if ($('nav-chats')) {
       var pend = estado.pendientes.length;
       $('nav-chats').textContent = pend > 0 ? '[ chats (' + pend + ') ]' : '[ chats ]';
       $('nav-chats').className = enChats ? 'activo' : '';
+    }
+    if ($('nav-amigos')) {
+      $('nav-amigos').className = enAmigos ? 'activo' : '';
     }
     if ($('nav-admin-db')) {
       $('nav-admin-db').hidden = !soyAdmin();
@@ -442,6 +454,7 @@
     actualizarCamposNombreCuenta();
 
     $('vista-chats').hidden = !enChats;
+    $('vista-amigos').hidden = !enAmigos;
     $('vista-perfil').hidden = !enPerfil;
     $('vista-acceso').hidden = !enAcceso;
     $('vista-admin-db').hidden = !enAdminDb;
@@ -453,6 +466,10 @@
       $('filtro').hidden = true;
       $('paginacion').hidden = true;
       renderPanelMP();
+    } else if (enAmigos) {
+      $('filtro').hidden = true;
+      $('paginacion').hidden = true;
+      renderVistaAmigos();
     } else if (enPerfil) {
       $('filtro').hidden = true;
       $('paginacion').hidden = true;
@@ -530,30 +547,114 @@
       $('toggle-ver-id').textContent = estado.verMiId ? '[ ocultar ]' : '[ ver ]';
     }
 
-    var maxMsgId = 0;
-    estado.contactos.forEach(function (c) {
-      if (c.ultimo_msg_id > maxMsgId) maxMsgId = c.ultimo_msg_id;
-    });
-    var hayNovedadMP = estado.pendientes.length > 0 || (maxMsgId > estado.ultimoMsgGlobalVisto && r.vista !== 'chats');
-
-    if ($('link-chats')) {
-      var pend = estado.pendientes.length;
-      $('link-chats').textContent = pend > 0
-        ? '[ chats (' + pend + ' solicitud' + (pend > 1 ? 'es' : '') + ') ]'
-        : (hayNovedadMP ? '[ chats · nuevo ]' : '[ chats privados ]');
-      $('link-chats').className = 'btn-sesion-chats' + (hayNovedadMP ? ' con-aviso' : '');
+    if ($('estado-solicitudes-texto') && $('toggle-solicitudes')) {
+      $('estado-solicitudes-texto').textContent = estado.ocultarSolicitudes
+        ? 'solicitudes amistad: no'
+        : 'solicitudes amistad: sí';
+      $('toggle-solicitudes').textContent = estado.ocultarSolicitudes ? '[ permitir ]' : '[ bloquear ]';
     }
 
-    if ($('estado-privacidad-texto') && $('toggle-privacidad')) {
-      $('estado-privacidad-texto').textContent = estado.ocultarMp
-        ? 'solicitudes mp: ocultas'
-        : 'solicitudes mp: activas';
-      $('toggle-privacidad').textContent = estado.ocultarMp ? '[ activar ]' : '[ ocultar ]';
+    if ($('fila-cuenta-privada')) {
+      $('fila-cuenta-privada').hidden = !Boolean(estado.cuenta);
+      if ($('estado-privada-texto') && $('toggle-cuenta-privada')) {
+        $('estado-privada-texto').textContent = estado.cuentaPrivada
+          ? 'cuenta: privada'
+          : 'cuenta: pública';
+        $('toggle-cuenta-privada').textContent = estado.cuentaPrivada ? '[ hacer pública ]' : '[ hacer privada ]';
+      }
     }
 
     if ($('sesion-admin-zona')) {
       $('sesion-admin-zona').hidden = !soyAdmin();
     }
+  }
+
+  /* ---------- Buscador de Usuarios para Agregar Amigos (#amigos) ---------- */
+  async function buscarUsuariosEnServidor(query) {
+    estado.buscandoUsuarios = true;
+    renderListaUsuariosEncontrados();
+    try {
+      var res = await fetch('/api/usuarios/buscar?q=' + encodeURIComponent(query || ''), {
+        headers: headersAuth()
+      });
+      var data = await res.json();
+      estado.usuariosBuscados = res.ok ? (data.usuarios || []) : [];
+    } catch (e) {
+      estado.usuariosBuscados = [];
+    } finally {
+      estado.buscandoUsuarios = false;
+      if (ruta().vista === 'amigos') renderListaUsuariosEncontrados();
+    }
+  }
+
+  function renderVistaAmigos() {
+    if (estado.usuariosBuscados === null && !estado.buscandoUsuarios) {
+      buscarUsuariosEnServidor('');
+      return;
+    }
+    renderListaUsuariosEncontrados();
+  }
+
+  function renderListaUsuariosEncontrados() {
+    var cont = $('lista-resultados-usuarios');
+    if (!cont) return;
+    cont.innerHTML = '';
+
+    if (estado.buscandoUsuarios) {
+      cont.appendChild(el('p', { clase: 'vacio', texto: 'buscando usuarios...' }));
+      return;
+    }
+
+    var lista = estado.usuariosBuscados || [];
+    if (!lista.length) {
+      cont.appendChild(el('p', { clase: 'vacio', texto: 'no se encontraron usuarios con ese nombre.' }));
+      return;
+    }
+
+    lista.forEach(function (u) {
+      var av = u.avatar
+        ? el('img', { src: u.avatar, alt: u.username, clase: 'sesion-avatar' })
+        : el('span', { clase: 'sesion-avatar-fallback', texto: u.username.slice(0, 1).toUpperCase() });
+
+      var nombreLinea = [
+        el('a', {
+          href: '#perfil-' + encodeURIComponent(u.username),
+          clase: 'sesion-username',
+          texto: '@' + u.username
+        })
+      ];
+      if (u.cuenta_privada) {
+        nombreLinea.push(el('span', { clase: 'post-meta', texto: ' · cuenta privada' }));
+      }
+
+      var info = el('div', { clase: 'usuario-card-info' }, [
+        el('div', {}, nombreLinea),
+        u.bio ? el('p', { clase: 'usuario-card-bio', texto: u.bio }) : null
+      ]);
+
+      var accionEl;
+      if (u.estado_relacion === 'amigo') {
+        accionEl = el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ ya son amigos · ir al chat ]' });
+      } else if (u.estado_relacion === 'pendiente_enviada') {
+        accionEl = el('span', { clase: 'post-meta', texto: '[ solicitud enviada ]' });
+      } else if (u.estado_relacion === 'pendiente_recibida') {
+        accionEl = el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ te envió solicitud · ver ]' });
+      } else if (u.puede_agregar) {
+        var btnAdd = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
+        btnAdd.addEventListener('click', function (e) {
+          e.preventDefault();
+          enviarSolicitudAmistad('perfil', null, u.username);
+        });
+        accionEl = btnAdd;
+      } else {
+        accionEl = el('span', { clase: 'post-meta', texto: 'no acepta solicitudes' });
+      }
+
+      cont.appendChild(el('div', { clase: 'usuario-card-item' }, [
+        el('div', { clase: 'usuario-card-izq' }, [av, info]),
+        accionEl
+      ]));
+    });
   }
 
   /* ---------- Perfil Público y Edición de Perfil ---------- */
@@ -620,8 +721,14 @@
     var posts = estado.perfilData.posts || [];
 
     $('perfil-username').textContent = '@' + p.username;
+    $('perfil-badge-estado').textContent = p.cuenta_privada ? 'cuenta privada' : 'cuenta pública';
     $('perfil-fecha-registro').textContent = 'miembro desde ' + formatoFechaCompleta(p.creadoEn);
-    bioEl.textContent = p.bio || 'este usuario todavía no escribió una biografía.';
+
+    if (p.contenido_oculto) {
+      bioEl.textContent = 'esta cuenta es privada. agrega a @' + p.username + ' como amigo para ver sus publicaciones.';
+    } else {
+      bioEl.textContent = p.bio || 'este usuario todavía no escribió una biografía.';
+    }
 
     var bannerImg = $('perfil-banner-img');
     var bannerWrap = $('perfil-banner-wrap');
@@ -651,9 +758,11 @@
     }
 
     statsEl.innerHTML = '';
-    statsEl.appendChild(el('span', { texto: p.stats.posts + (p.stats.posts === 1 ? ' post' : ' posts') }));
-    statsEl.appendChild(el('span', { texto: ' · ' + p.stats.tableros + (p.stats.tableros === 1 ? ' tablero' : ' tableros') }));
-    statsEl.appendChild(el('span', { texto: ' · ' + p.stats.respuestas + (p.stats.respuestas === 1 ? ' comentario' : ' comentarios') }));
+    if (!p.contenido_oculto) {
+      statsEl.appendChild(el('span', { texto: p.stats.posts + (p.stats.posts === 1 ? ' post' : ' posts') }));
+      statsEl.appendChild(el('span', { texto: ' · ' + p.stats.tableros + (p.stats.tableros === 1 ? ' tablero' : ' tableros') }));
+      statsEl.appendChild(el('span', { texto: ' · ' + p.stats.respuestas + (p.stats.respuestas === 1 ? ' comentario' : ' comentarios') }));
+    }
 
     accEl.innerHTML = '';
     if (p.es_mio) {
@@ -674,13 +783,15 @@
         renderVistaPerfil(username);
       });
       accEl.appendChild(btnEdit);
+    } else if (p.es_amigo) {
+      accEl.appendChild(el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ amigos · abrir chat ]' }));
     } else if (p.permite_mp) {
-      var btnMp = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + enviar solicitud mp ]' });
-      btnMp.addEventListener('click', function (e) {
+      var btnAmigo = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
+      btnAmigo.addEventListener('click', function (e) {
         e.preventDefault();
-        enviarSolicitudMP('perfil', null, p.username);
+        enviarSolicitudAmistad('perfil', null, p.username);
       });
-      accEl.appendChild(btnMp);
+      accEl.appendChild(btnAmigo);
     }
 
     $('perfil-editor-box').hidden = !(p.es_mio && estado.editandoPerfil);
@@ -696,9 +807,13 @@
       ]));
     });
 
-    $('perfil-posts-titulo').textContent = 'publicaciones de @' + p.username + ' (' + posts.length + ')';
+    $('perfil-posts-titulo').textContent = p.contenido_oculto
+      ? 'publicaciones ocultas (cuenta privada)'
+      : 'publicaciones de @' + p.username + ' (' + posts.length + ')';
     postsDiv.innerHTML = '';
-    if (!posts.length) {
+    if (p.contenido_oculto) {
+      postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'solo los amigos de @' + p.username + ' pueden ver sus publicaciones.' }));
+    } else if (!posts.length) {
       postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'aún no tiene publicaciones.' }));
     } else {
       posts.forEach(function (post, idx) {
@@ -734,7 +849,7 @@
     }
   }
 
-  /* ---------- Bandeja y Conversación MP (#chats) ---------- */
+  /* ---------- Bandeja de Amigos y Chats (#chats) ---------- */
   function renderPanelMP() {
     var solDiv = $('mp-solicitudes');
     var conDiv = $('mp-contactos');
@@ -753,7 +868,7 @@
     if (estado.pendientes.length) {
       solDiv.appendChild(el('p', {
         clase: 'mp-subtitulo',
-        texto: 'solicitudes pendientes (' + estado.pendientes.length + '):'
+        texto: 'solicitudes de amistad pendientes (' + estado.pendientes.length + '):'
       }));
       estado.pendientes.forEach(function (s) {
         var btnOk = el('a', { href: '#', texto: '[ aceptar ]' });
@@ -765,6 +880,7 @@
             body: JSON.stringify({ accion: 'aceptar' })
           });
           cargarBandejaMP();
+          cargarDatosDesdeServidor(true);
         });
 
         var btnNo = el('a', { href: '#', clase: 'btn-borrar', texto: '[ rechazar ]' });
@@ -790,10 +906,10 @@
     if (!estado.contactos.length) {
       conDiv.appendChild(el('p', {
         clase: 'vacio',
-        texto: 'no tienes conversaciones activas. haz clic en [ + mp ] en cualquier publicación o perfil para enviar una solicitud.'
+        texto: 'todavía no tienes amigos agregados. entra a [ agregar amigos ] o haz clic en [ + agregar amigo ] en cualquier publicación.'
       }));
     } else {
-      conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'conversaciones activas:' }));
+      conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'amigos y chats activos:' }));
       var lista = el('div', { clase: 'mp-lista-chats' });
       estado.contactos.forEach(function (c) {
         var activo = estado.chatActivo === c.otro_id;
@@ -849,7 +965,7 @@
     refrescandoChat = false;
 
     $('mp-chat-box').hidden = false;
-    $('mp-chat-titulo').textContent = 'chat privado · ' + etiqueta;
+    $('mp-chat-titulo').textContent = 'chat · ' + etiqueta;
     $('mp-chat-mensajes').innerHTML = '<p class="vacio">cargando mensajes...</p>';
     $('mp-input').value = '';
     actualizarContadorMP();
@@ -870,7 +986,7 @@
     var hijos = [
       el('span', {
         clase: 'mp-msg-autor',
-        texto: (m.es_mio ? 'tú' : 'contacto') + ' · ' + formatoHora(m.fecha)
+        texto: (m.es_mio ? 'tú' : 'amigo') + ' · ' + formatoHora(m.fecha)
       })
     ];
     if (m.contenido) {
@@ -1007,12 +1123,12 @@
 
     var acciones = [el('a', { href: '#', texto: '< ir al foro libre' })];
     if (t.permite_mp) {
-      var btnMp = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp al creador ]' });
-      btnMp.addEventListener('click', function (e) {
+      var btnAdd = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
+      btnAdd.addEventListener('click', function (e) {
         e.preventDefault();
-        enviarSolicitudMP('tablero', t.no);
+        enviarSolicitudAmistad('tablero', t.no);
       });
-      acciones.push(btnMp);
+      acciones.push(btnAdd);
     }
     if (soyAdmin() || Boolean(t.es_mio)) {
       acciones.push(crearBotonBorrar('tablero', t.no));
@@ -1096,10 +1212,10 @@
     ];
 
     if (p.permite_mp) {
-      var btnCon = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp ]' });
+      var btnCon = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
       btnCon.addEventListener('click', function (e) {
         e.preventDefault();
-        enviarSolicitudMP('post', p.no);
+        enviarSolicitudAmistad('post', p.no);
       });
       acciones.push(btnCon);
     }
@@ -1263,12 +1379,12 @@
 
     var accionesOp = [];
     if (p.permite_mp) {
-      var btnMpOp = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp ]' });
-      btnMpOp.addEventListener('click', function (e) {
+      var btnAddOp = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
+      btnAddOp.addEventListener('click', function (e) {
         e.preventDefault();
-        enviarSolicitudMP('post', p.no);
+        enviarSolicitudAmistad('post', p.no);
       });
-      accionesOp.push(btnMpOp);
+      accionesOp.push(btnAddOp);
     }
     if (soyAdmin() || Boolean(p.es_mio)) {
       accionesOp.push(crearBotonBorrar('post', p.no));
@@ -1304,12 +1420,12 @@
         accionesResp.push(a);
       }
       if (x.permite_mp) {
-        var btnMpR = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp ]' });
-        btnMpR.addEventListener('click', function (e) {
+        var btnAddR = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
+        btnAddR.addEventListener('click', function (e) {
           e.preventDefault();
-          enviarSolicitudMP('respuesta', x.no);
+          enviarSolicitudAmistad('respuesta', x.no);
         });
-        accionesResp.push(btnMpR);
+        accionesResp.push(btnAddR);
       }
       if (soyAdmin() || Boolean(x.es_mio)) {
         accionesResp.push(crearBotonBorrar('respuesta', x.no, p.no));
@@ -1393,8 +1509,8 @@
       { n: st.tableros || 0, l: 'tableros creados' },
       { n: st.posts || 0, l: 'publicaciones' },
       { n: st.respuestas || 0, l: 'comentarios' },
-      { n: st.mensajes_privados || 0, l: 'mensajes privados' },
-      { n: st.solicitudes || 0, l: 'solicitudes mp' }
+      { n: st.mensajes_privados || 0, l: 'mensajes de chat' },
+      { n: st.solicitudes || 0, l: 'amistades / solicitudes' }
     ].forEach(function (item) {
       statsBox.appendChild(el('div', { clase: 'admin-stat-card' }, [
         el('span', { clase: 'admin-stat-num', texto: String(item.n) }),
@@ -1434,7 +1550,7 @@
                 texto: '@' + u.username
               }),
               u.es_admin ? el('span', { clase: 'badge-cuenta', texto: ' admin' }) : '',
-              el('span', { clase: 'post-meta', texto: ' · db #' + u.id + ' · id público #' + u.user_id })
+              el('span', { clase: 'post-meta', texto: ' · db #' + u.id + ' · id #' + u.user_id })
             ]),
             el('div', {
               clase: 'admin-usuario-email',
@@ -1446,9 +1562,9 @@
 
         var grid = el('div', { clase: 'admin-usuario-grid' }, [
           el('div', { texto: 'registro: ' + formatoFechaCompleta(u.creado_en) }),
-          el('div', { texto: 'solicitudes mp: ' + (u.ocultar_mp ? 'ocultas' : 'activas') }),
+          el('div', { texto: 'privacidad: ' + (u.cuenta_privada ? 'privada' : 'pública') + ' · solicitudes: ' + (u.ocultar_mp ? 'no' : 'sí') }),
           el('div', { texto: 'actividad: ' + u.total_posts + ' posts · ' + u.total_tableros + ' tableros · ' + u.total_respuestas + ' respuestas' }),
-          el('div', { texto: 'mensajes privados enviados: ' + u.total_mps })
+          el('div', { texto: 'mensajes enviados: ' + u.total_mps })
         ]);
         card.appendChild(grid);
 
@@ -1655,6 +1771,23 @@
     $('volver-desde-chats').addEventListener('click', function (e) {
       e.preventDefault();
       ir('');
+    });
+  }
+
+  if ($('volver-desde-amigos')) {
+    $('volver-desde-amigos').addEventListener('click', function (e) {
+      e.preventDefault();
+      ir('');
+    });
+  }
+
+  if ($('form-buscar-usuarios')) {
+    $('form-buscar-usuarios').addEventListener('submit', function (e) {
+      e.preventDefault();
+      buscarUsuariosEnServidor($('input-buscar-usuario').value);
+    });
+    $('input-buscar-usuario').addEventListener('input', function () {
+      buscarUsuariosEnServidor($('input-buscar-usuario').value);
     });
   }
 
@@ -1970,7 +2103,7 @@
     render();
   });
 
-  // Sesión y Privacidad
+  // Sesión y Privacidad (Solicitudes de amistad y Cuenta Privada)
   if ($('toggle-ver-id')) {
     $('toggle-ver-id').addEventListener('click', function (e) {
       e.preventDefault();
@@ -1979,24 +2112,24 @@
     });
   }
 
-  if ($('toggle-privacidad')) {
-    $('toggle-privacidad').addEventListener('click', async function (e) {
+  if ($('toggle-solicitudes')) {
+    $('toggle-solicitudes').addEventListener('click', async function (e) {
       e.preventDefault();
-      var nuevoEstado = !estado.ocultarMp;
+      var nuevoEstado = !estado.ocultarSolicitudes;
       try {
         var res = await fetch('/api/usuario/privacidad', {
           method: 'POST',
           headers: headersAuth({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ ocultar: nuevoEstado })
+          body: JSON.stringify({ ocultarSolicitudes: nuevoEstado })
         });
         if (res.ok) {
-          estado.ocultarMp = nuevoEstado;
+          estado.ocultarSolicitudes = nuevoEstado;
           renderPanelUsuario(ruta());
           mostrarAviso(
             $('centro'),
             nuevoEstado
-              ? 'privacidad activada: nadie podrá enviarte solicitudes de chat.'
-              : 'privacidad desactivada: otros usuarios pueden enviarte solicitudes mp.',
+              ? 'solicitudes bloqueadas: nadie podrá enviarte solicitudes de amistad.'
+              : 'solicitudes activadas: otros usuarios pueden enviarte solicitudes de amistad.',
             false
           );
         }
@@ -2004,7 +2137,32 @@
     });
   }
 
-  // Controles del Chat Privado (MP)
+  if ($('toggle-cuenta-privada')) {
+    $('toggle-cuenta-privada').addEventListener('click', async function (e) {
+      e.preventDefault();
+      var nuevoPrivada = !estado.cuentaPrivada;
+      try {
+        var res = await fetch('/api/usuario/privacidad', {
+          method: 'POST',
+          headers: headersAuth({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({ cuentaPrivada: nuevoPrivada })
+        });
+        if (res.ok) {
+          estado.cuentaPrivada = nuevoPrivada;
+          renderPanelUsuario(ruta());
+          mostrarAviso(
+            $('centro'),
+            nuevoPrivada
+              ? 'cuenta privada: solo tus amigos podrán ver tus publicaciones.'
+              : 'cuenta pública: todos pueden ver tus publicaciones.',
+            false
+          );
+        }
+      } catch (err) {}
+    });
+  }
+
+  // Controles del Chat
   if ($('form-mp-enviar')) {
     $('mp-cerrar-chat').addEventListener('click', function (e) {
       e.preventDefault();
@@ -2020,13 +2178,13 @@
         setTimeout(function () {
           if (btn.parentNode) {
             btn.dataset.confirmado = '';
-            btn.textContent = '[ eliminar contacto ]';
+            btn.textContent = '[ eliminar amigo ]';
           }
         }, 3500);
         return;
       }
       btn.dataset.confirmado = '';
-      btn.textContent = '[ eliminar contacto ]';
+      btn.textContent = '[ eliminar amigo ]';
       if (!estado.chatActivo) return;
       await fetch('/api/mp/contacto/' + estado.chatActivo, {
         method: 'DELETE',
@@ -2034,6 +2192,7 @@
       });
       cerrarChatMP();
       cargarBandejaMP();
+      cargarDatosDesdeServidor(true);
     });
 
     $('mp-input').addEventListener('input', actualizarContadorMP);
