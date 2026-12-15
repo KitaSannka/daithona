@@ -140,6 +140,20 @@ async function inicializarBD() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS auditoria_actividad (
+      id SERIAL PRIMARY KEY,
+      actor_id TEXT,
+      actor_username TEXT,
+      accion TEXT NOT NULL,
+      detalle TEXT NOT NULL DEFAULT '',
+      ip TEXT,
+      user_agent TEXT,
+      idioma TEXT,
+      fecha TEXT NOT NULL
+    )
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS codigos_verificacion (
       email_lower TEXT PRIMARY KEY,
       email_original TEXT NOT NULL,
@@ -245,6 +259,12 @@ async function inicializarBD() {
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS email TEXT`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS es_admin BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS es_moderador BOOLEAN NOT NULL DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS ultima_conexion TEXT`);
+  await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS ultima_ip TEXT`);
+  await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS ultimo_user_agent TEXT`);
+  await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS total_inicios_sesion INTEGER NOT NULL DEFAULT 1`);
+  await pool.query(`ALTER TABLE sesiones_cuenta ADD COLUMN IF NOT EXISTS ip TEXT`);
+  await pool.query(`ALTER TABLE sesiones_cuenta ADD COLUMN IF NOT EXISTS user_agent TEXT`);
   await pool.query(`ALTER TABLE usuarios_privacidad ADD COLUMN IF NOT EXISTS cuenta_privada BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`ALTER TABLE tableros ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS autor_username TEXT`);
@@ -272,8 +292,40 @@ async function inicializarBD() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_respuestas_post_no ON respuestas (post_no, no ASC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_bitacora_entregas_post_no ON bitacora_entregas (post_no, no ASC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_mp_participantes ON mensajes_privados (de_id, para_id, id DESC)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_auditoria_fecha ON auditoria_actividad (id DESC)`);
 
   console.log('Base de datos PostgreSQL (Neon) verificada sin pérdida de datos.');
+}
+
+function extraerMetadatosReq(req) {
+  const ip = req.headers['x-forwarded-for']
+    ? String(req.headers['x-forwarded-for']).split(',')[0].trim()
+    : (req.socket && req.socket.remoteAddress) || 'desconocida';
+  const userAgent = String(req.headers['user-agent'] || '').slice(0, 260);
+  const idioma = String(req.headers['accept-language'] || '').split(',')[0].trim().slice(0, 32);
+  return { ip, userAgent, idioma };
+}
+
+async function registrarAuditoria(req, actor, accion, detalle) {
+  try {
+    const meta = extraerMetadatosReq(req);
+    await pool.query(
+      `INSERT INTO auditoria_actividad (actor_id, actor_username, accion, detalle, ip, user_agent, idioma, fecha)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        actor ? actor.userId : null,
+        actor && actor.username ? actor.username : null,
+        String(accion || '').slice(0, 60),
+        String(detalle || '').slice(0, 300),
+        meta.ip,
+        meta.userAgent,
+        meta.idioma,
+        new Date().toISOString()
+      ]
+    );
+  } catch (e) {
+    // No interrumpir el flujo principal si falla el log
+  }
 }
 
 async function obtenerSiguienteNo() {
@@ -488,7 +540,7 @@ app.get('/api/admin/base-datos', async (req, res) => {
       return res.status(403).json({ error: 'Acceso denegado. Esta cuenta no tiene permisos de administrador.' });
     }
 
-    const [usuariosRes, tablerosRes, postsRes, statsRes] = await Promise.all([
+    const [usuariosRes, tablerosRes, postsRes, auditoriaRes, statsRes] = await Promise.all([
       pool.query(`
         SELECT
           u.id,
@@ -501,35 +553,58 @@ app.get('/api/admin/base-datos', async (req, res) => {
           u.banner,
           u.bio,
           u.creado_en,
+          u.ultima_conexion,
+          u.ultima_ip,
+          u.ultimo_user_agent,
+          COALESCE(u.total_inicios_sesion, 1) AS total_inicios_sesion,
           COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
           COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada,
-          (SELECT COUNT(*)::int FROM posts po WHERE LOWER(po.autor_username) = u.username_lower) AS total_posts,
+          (SELECT COUNT(*)::int FROM posts po WHERE LOWER(po.autor_username) = u.username_lower AND po.tipo = 'post') AS total_posts,
+          (SELECT COUNT(*)::int FROM posts po WHERE LOWER(po.autor_username) = u.username_lower AND po.tipo = 'bitacora') AS total_blogs,
           (SELECT COUNT(*)::int FROM tableros ta WHERE LOWER(ta.autor_username) = u.username_lower) AS total_tableros,
           (SELECT COUNT(*)::int FROM respuestas re WHERE LOWER(re.autor_username) = u.username_lower) AS total_respuestas,
-          (SELECT COUNT(*)::int FROM mensajes_privados mp WHERE mp.de_id = u.user_id) AS total_mps
+          (SELECT COUNT(*)::int FROM mensajes_privados mp WHERE mp.de_id = u.user_id) AS total_mps_enviados,
+          (SELECT COUNT(*)::int FROM mensajes_privados mp WHERE mp.para_id = u.user_id) AS total_mps_recibidos,
+          (SELECT COUNT(*)::int FROM solicitudes s WHERE (s.de_id = u.user_id OR s.para_id = u.user_id) AND s.estado = 'aceptada') AS total_amigos,
+          (SELECT COUNT(*)::int FROM sesiones_cuenta sc WHERE sc.usuario_id = u.id) AS sesiones_activas
         FROM usuarios_registrados u
         LEFT JOIN usuarios_privacidad p ON p.user_id = u.user_id
         ORDER BY u.id DESC
       `),
       pool.query(`
-        SELECT no, titulo, descripcion, nombre, autor_id, autor_username, fecha
+        SELECT no, titulo, descripcion, nombre, autor_id, autor_username, fecha,
+               (SELECT COUNT(*)::int FROM posts p WHERE p.tablero = tableros.no) AS total_posts
         FROM tableros
         ORDER BY no DESC
       `),
       pool.query(`
-        SELECT no, tablero, titulo, nombre, autor_id, autor_username, fecha
+        SELECT no, tablero, tipo, permite_comentarios, titulo, nombre, autor_id, autor_username, fecha, bump,
+               (SELECT COUNT(*)::int FROM respuestas r WHERE r.post_no = posts.no) AS total_respuestas,
+               (SELECT COUNT(*)::int FROM bitacora_entregas be WHERE be.post_no = posts.no) AS total_partes
         FROM posts
         ORDER BY no DESC
-        LIMIT 100
+        LIMIT 150
+      `),
+      pool.query(`
+        SELECT id, actor_id, actor_username, accion, detalle, ip, user_agent, idioma, fecha
+        FROM auditoria_actividad
+        ORDER BY id DESC
+        LIMIT 200
       `),
       pool.query(`
         SELECT
           (SELECT COUNT(*)::int FROM usuarios_registrados) AS usuarios,
+          (SELECT COUNT(*)::int FROM usuarios_registrados WHERE es_moderador = TRUE) AS moderadores,
           (SELECT COUNT(*)::int FROM tableros) AS tableros,
-          (SELECT COUNT(*)::int FROM posts) AS posts,
+          (SELECT COUNT(*)::int FROM posts WHERE tipo = 'post') AS posts,
+          (SELECT COUNT(*)::int FROM posts WHERE tipo = 'bitacora') AS blogs,
+          (SELECT COUNT(*)::int FROM bitacora_entregas) AS entregas_blog,
           (SELECT COUNT(*)::int FROM respuestas) AS respuestas,
           (SELECT COUNT(*)::int FROM mensajes_privados) AS mensajes_privados,
-          (SELECT COUNT(*)::int FROM solicitudes) AS solicitudes
+          (SELECT COUNT(*)::int FROM solicitudes WHERE estado = 'aceptada') AS amistades_activas,
+          (SELECT COUNT(*)::int FROM solicitudes WHERE estado = 'pendiente') AS solicitudes_pendientes,
+          (SELECT COUNT(*)::int FROM sesiones_cuenta) AS sesiones_activas,
+          (SELECT COUNT(DISTINCT ip)::int FROM auditoria_actividad WHERE ip IS NOT NULL) AS ips_unicas
       `)
     ]);
 
@@ -537,7 +612,8 @@ app.get('/api/admin/base-datos', async (req, res) => {
       stats: statsRes.rows[0],
       usuarios: usuariosRes.rows,
       tableros: tablerosRes.rows,
-      posts: postsRes.rows
+      posts: postsRes.rows,
+      auditoria: auditoriaRes.rows
     });
   } catch (err) {
     console.error('Error al consultar base de datos admin:', err);
@@ -568,6 +644,7 @@ app.post('/api/admin/usuarios/:id/moderador', async (req, res) => {
 
     const esModerador = Boolean(req.body.esModerador);
     await pool.query('UPDATE usuarios_registrados SET es_moderador = $1 WHERE id = $2', [esModerador, id]);
+    await registrarAuditoria(req, actor, esModerador ? 'designar_moderador' : 'quitar_moderador', `@${u.username}`);
 
     res.json({ ok: true, id, username: u.username, es_moderador: esModerador });
   } catch (err) {
@@ -797,12 +874,13 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
       (ADMIN_EMAIL && emailLower === ADMIN_EMAIL) ||
       (ADMIN_USERNAME && username.toLowerCase() === ADMIN_USERNAME)
     );
+    const metaReq = extraerMetadatosReq(req);
 
     const ins = await pool.query(
-      `INSERT INTO usuarios_registrados (username, username_lower, email, es_admin, es_moderador, password_hash, password_salt, user_id, creado_en)
-       VALUES ($1, $2, $3, $4, FALSE, $5, $6, $7, $8)
+      `INSERT INTO usuarios_registrados (username, username_lower, email, es_admin, es_moderador, password_hash, password_salt, user_id, creado_en, ultima_conexion, ultima_ip, ultimo_user_agent, total_inicios_sesion)
+       VALUES ($1, $2, $3, $4, FALSE, $5, $6, $7, $8, $8, $9, $10, 1)
        RETURNING id, username, username_lower, email, es_admin, es_moderador, user_id, avatar, banner, bio, creado_en`,
-      [username, username.toLowerCase(), email, esAdminNuevo, hash, salt, userId, creadoEn]
+      [username, username.toLowerCase(), email, esAdminNuevo, hash, salt, userId, creadoEn, metaReq.ip, metaReq.userAgent]
     );
     const usuario = ins.rows[0];
 
@@ -810,9 +888,10 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
 
     const sessionToken = 'sess_' + crypto.randomBytes(24).toString('hex');
     await pool.query(
-      'INSERT INTO sesiones_cuenta (token, usuario_id, creado_en) VALUES ($1, $2, $3)',
-      [sessionToken, usuario.id, creadoEn]
+      'INSERT INTO sesiones_cuenta (token, usuario_id, creado_en, ip, user_agent) VALUES ($1, $2, $3, $4, $5)',
+      [sessionToken, usuario.id, creadoEn, metaReq.ip, metaReq.userAgent]
     );
+    await registrarAuditoria(req, { userId: usuario.user_id, username: usuario.username }, 'registro_cuenta', `email: ${email}`);
 
     res.status(201).json({
       sessionToken,
@@ -852,10 +931,20 @@ app.post('/api/auth/login', limitadorAuth, async (req, res) => {
     }
 
     const sessionToken = 'sess_' + crypto.randomBytes(24).toString('hex');
+    const ahoraIso = new Date().toISOString();
+    const metaReq = extraerMetadatosReq(req);
+
     await pool.query(
-      'INSERT INTO sesiones_cuenta (token, usuario_id, creado_en) VALUES ($1, $2, $3)',
-      [sessionToken, usuario.id, new Date().toISOString()]
+      'INSERT INTO sesiones_cuenta (token, usuario_id, creado_en, ip, user_agent) VALUES ($1, $2, $3, $4, $5)',
+      [sessionToken, usuario.id, ahoraIso, metaReq.ip, metaReq.userAgent]
     );
+    await pool.query(
+      `UPDATE usuarios_registrados
+       SET ultima_conexion = $1, ultima_ip = $2, ultimo_user_agent = $3, total_inicios_sesion = COALESCE(total_inicios_sesion, 0) + 1
+       WHERE id = $4`,
+      [ahoraIso, metaReq.ip, metaReq.userAgent, usuario.id]
+    );
+    await registrarAuditoria(req, { userId: usuario.user_id, username: usuario.username }, 'inicio_sesion', `usuario @${usuario.username}`);
 
     res.json({
       sessionToken,
@@ -1207,6 +1296,7 @@ app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (
       'INSERT INTO tableros (no, titulo, descripcion, nombre, autor_id, autor_token, autor_username, thumb, fecha) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
       [no, titulo, descripcion, nombre, actor.userId, actor.authToken, actor.username, imgCheck.dataUrl, fecha]
     );
+    await registrarAuditoria(req, actor, 'crear_tablero', `tablero #${no}: ${titulo}`);
 
     res.status(201).json({
       no,
@@ -1287,6 +1377,7 @@ app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req
       'INSERT INTO posts (no, tablero, tipo, permite_comentarios, titulo, contenido, nombre, autor_id, autor_token, autor_username, thumb, fecha, bump) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)',
       [no, tablero, tipo, permiteComentarios, titulo, contenido, nombre, actor.userId, actor.authToken, actor.username, imgCheck.dataUrl, fecha, fecha]
     );
+    await registrarAuditoria(req, actor, tipo === 'bitacora' ? 'crear_blog' : 'crear_post', `no.${no}: ${titulo}`);
 
     res.status(201).json({
       no,
@@ -1491,6 +1582,7 @@ app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen')
     );
 
     await pool.query('UPDATE posts SET bump = $1 WHERE no = $2', [fecha, postNo]);
+    await registrarAuditoria(req, actor, 'comentar', `comentario no.${no} en hilo no.${postNo}`);
 
     res.status(201).json({
       no,
