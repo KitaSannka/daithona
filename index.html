@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="estilos.css?v=15">
+  <link rel="stylesheet" href="estilos.css?v=16">
 </head>
 <body>
 
@@ -60,12 +60,12 @@
       <section id="menu-lateral" aria-label="Navegación principal">
         <h2>navegación</h2>
         <nav id="nav-principal">
-          <a href="#" id="nav-foro" class="activo">[ foro ]</a>
-          <a href="#" id="nav-crear">[ + crear ]</a>
-          <a href="#chats" id="nav-chats">[ chats ]</a>
-          <a href="#amigos" id="nav-amigos">[ agregar amigos ]</a>
-          <a href="#acceso" id="nav-cuenta">[ cuenta ]</a>
-          <a href="#admin-db" id="nav-admin-db" hidden>[ base de datos ]</a>
+          <a href="#" id="nav-foro" class="activo">foro</a>
+          <a href="#" id="nav-crear">publicar post</a>
+          <a href="#chats" id="nav-chats">chats</a>
+          <a href="#amigos" id="nav-amigos">agregar amigos</a>
+          <a href="#acceso" id="nav-cuenta">cuenta</a>
+          <a href="#admin-db" id="nav-admin-db" hidden>base de datos</a>
         </nav>
       </section>
 
@@ -79,7 +79,7 @@
           </details>
           <details class="faq-item">
             <summary>¿qué son los tableros?</summary>
-            <p>son categorías temáticas creadas por usuarios con cuenta verificada para agrupar publicaciones sobre un mismo tema.</p>
+            <p>son categorías temáticas creadas por administradores y moderadores para agrupar publicaciones sobre un mismo tema.</p>
           </details>
           <details class="faq-item">
             <summary>¿qué es un blog?</summary>
@@ -87,11 +87,11 @@
           </details>
           <details class="faq-item">
             <summary>¿necesito cuenta para participar?</summary>
-            <p>no, puedes publicar posts, blogs y responder como invitado; pero para crear tableros, tener perfil, avatar y banner necesitas una cuenta verificada.</p>
+            <p>no, puedes publicar posts, blogs y responder como invitado; pero para tener perfil, avatar, banner y guardar tu historial necesitas una cuenta verificada.</p>
           </details>
           <details class="faq-item">
             <summary>¿cómo funcionan los amigos y chats?</summary>
-            <p>envía una solicitud desde cualquier publicación o en [ agregar amigos ]; al aceptarse se habilita el chat privado.</p>
+            <p>envía una solicitud desde cualquier publicación o en agregar amigos; al aceptarse se habilita el chat privado.</p>
           </details>
           <details class="faq-item">
             <summary>¿cómo funciona la privacidad?</summary>
@@ -328,12 +328,12 @@
       <!-- 3. Formulario de creación con pestañas claras -->
       <section id="crear" aria-label="Crear contenido">
         <details id="details-crear">
-          <summary>[ + crear publicación o tablero ]</summary>
+          <summary>crear publicación</summary>
           <form id="form-crear">
             <div id="tipo-creacion" role="tablist" aria-label="Tipo de creación">
               <button type="button" id="tab-tipo-post" class="tab-creacion activo" role="tab" aria-selected="true">nuevo post</button>
               <button type="button" id="tab-tipo-bitacora" class="tab-creacion" role="tab" aria-selected="false">nuevo blog</button>
-              <button type="button" id="tab-tipo-tablero" class="tab-creacion" role="tab" aria-selected="false">nuevo tablero</button>
+              <button type="button" id="tab-tipo-tablero" class="tab-creacion" role="tab" aria-selected="false" hidden>nuevo tablero</button>
               <input type="hidden" name="tipo" id="input-tipo" value="post">
             </div>
 
@@ -530,6 +530,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=15"></script>
+  <script src="app.js?v=16"></script>
 </body>
 </html>
