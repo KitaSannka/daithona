@@ -1,6 +1,8 @@
 /* =====================================================
-   DAITHONA - app.js (Completo)
-   Pestaña dedicada de Chats, Privacidad, Admin y Hora Corta
+   DAITHONA - app.js (v2.0 Completo)
+   Gestión de estado limpia, navegación por hash,
+   creación con vista previa, lectura de hilos anidados,
+   privacidad, moderación y chats privados sin bloqueos.
    ===================================================== */
 (function () {
   'use strict';
@@ -9,9 +11,12 @@
   var MAX_TABLEROS = 15;
   var MAX_IMAGEN_BYTES = 2 * 1024 * 1024; // 2 MB
   var MAX_MP_CHARS = 500;
-  var MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio',
-               'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  var MESES = [
+    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
+    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'
+  ];
 
+  // Token único anónimo almacenado en localStorage
   function obtenerTokenUsuario() {
     var t = localStorage.getItem('daithona_token');
     if (!t || t.length < 16) {
@@ -40,7 +45,8 @@
     chatActivo: null,
     chatTitulo: '',
     pendientes: [],
-    contactos: []
+    contactos: [],
+    ultimoMsgGlobalVisto: Number(localStorage.getItem('daithona_last_mp_seen') || 0)
   };
 
   var ambitoPrevio;
@@ -58,7 +64,111 @@
     return h;
   }
 
-  /* ---------- Comunicación con la API ---------- */
+  /* ---------- Utilidades DOM y Fechas ---------- */
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function el(tag, props, hijos) {
+    var e = document.createElement(tag);
+    props = props || {};
+    for (var k in props) {
+      if (k === 'texto') e.textContent = props[k];
+      else if (k === 'clase') e.className = props[k];
+      else e.setAttribute(k, props[k]);
+    }
+    (hijos || []).forEach(function (h) {
+      if (h !== null && h !== undefined && h !== '') {
+        e.appendChild(typeof h === 'string' ? document.createTextNode(h) : h);
+      }
+    });
+    return e;
+  }
+
+  function dosD(n) {
+    return (n < 10 ? '0' : '') + n;
+  }
+
+  function claveDe(d) {
+    return d.getFullYear() + '-' + dosD(d.getMonth() + 1) + '-' + dosD(d.getDate());
+  }
+
+  function claveDia(iso) {
+    return claveDe(new Date(iso));
+  }
+
+  // Hora compacta (HH:MM) con fecha completa en tooltip
+  function formatoHora(iso) {
+    var d = new Date(iso);
+    return dosD(d.getHours()) + ':' + dosD(d.getMinutes());
+  }
+
+  function formatoFechaCompleta(iso) {
+    var d = new Date(iso);
+    return dosD(d.getDate()) + '/' + dosD(d.getMonth() + 1) + '/' + d.getFullYear() +
+           ' ' + dosD(d.getHours()) + ':' + dosD(d.getMinutes());
+  }
+
+  function mostrarAviso(contenedor, mensaje, esError) {
+    if (!contenedor) return;
+    var previo = contenedor.querySelector('.aviso-sistema');
+    if (previo) previo.remove();
+    var p = el('p', { clase: 'aviso-sistema', texto: mensaje, role: 'status' });
+    p.style.padding = '7px 12px';
+    p.style.margin = '8px 12px';
+    p.style.borderRadius = '3px';
+    p.style.fontSize = '11px';
+    p.style.background = esError ? 'rgba(232, 69, 139, 0.16)' : 'rgba(255, 255, 255, 0.92)';
+    p.style.border = esError ? '1px solid #e8458b' : '1px solid #2f8de4';
+    p.style.color = esError ? '#a61453' : '#13355e';
+    contenedor.prepend(p);
+    setTimeout(function () {
+      if (p.parentNode) p.remove();
+    }, 5000);
+  }
+
+  /* ---------- Visor Lightbox de Imágenes ---------- */
+  function abrirLightbox(src) {
+    if (!src || !$('lightbox')) return;
+    $('lightbox-img').src = src;
+    $('lightbox').hidden = false;
+  }
+
+  function cerrarLightbox() {
+    if (!$('lightbox')) return;
+    $('lightbox').hidden = true;
+    $('lightbox-img').src = '';
+  }
+
+  /* ---------- Búsqueda de entidades en memoria ---------- */
+  function buscarPost(no) {
+    return datos.posts.filter(function (p) { return p.no === no; })[0];
+  }
+
+  function buscarTablero(no) {
+    return datos.tableros.filter(function (t) { return t.no === no; })[0];
+  }
+
+  function normalizar(txt) {
+    return txt.trim().replace(/\s+/g, ' ').toLowerCase();
+  }
+
+  function existeTablero(titulo) {
+    var n = normalizar(titulo);
+    return datos.tableros.some(function (t) { return normalizar(t.titulo) === n; });
+  }
+
+  function postsDe(tablero) {
+    return datos.posts.filter(function (p) { return p.tablero === tablero; });
+  }
+
+  function actividad(t) {
+    var n = 0;
+    postsDe(t.no).forEach(function (p) { n += 1 + p.respuestas.length; });
+    return n;
+  }
+
+  /* ---------- Comunicación con API ---------- */
   async function cargarDatosDesdeServidor(silencioso) {
     if (!silencioso) {
       estado.cargando = true;
@@ -105,69 +215,7 @@
     } catch (e) {}
   }
 
-  function mostrarAviso(contenedor, mensaje, esError) {
-    if (!contenedor) return;
-    var previo = contenedor.querySelector('.aviso-sistema');
-    if (previo) previo.remove();
-    var p = el('p', { clase: 'aviso-sistema', texto: mensaje });
-    p.style.padding = '8px 12px';
-    p.style.margin = '8px 12px';
-    p.style.borderRadius = '3px';
-    p.style.background = esError ? 'rgba(232, 69, 139, 0.15)' : 'rgba(255, 255, 255, 0.85)';
-    p.style.border = esError ? '1px solid #e8458b' : '1px solid #2f8de4';
-    p.style.color = esError ? '#b01c5c' : '#1d4f99';
-    contenedor.prepend(p);
-    setTimeout(function () { if (p.parentNode) p.remove(); }, 5000);
-  }
-
-  function buscarPost(no) {
-    return datos.posts.filter(function (p) { return p.no === no; })[0];
-  }
-  function buscarTablero(no) {
-    return datos.tableros.filter(function (t) { return t.no === no; })[0];
-  }
-  function normalizar(txt) { return txt.trim().replace(/\s+/g, ' ').toLowerCase(); }
-  function existeTablero(titulo) {
-    var n = normalizar(titulo);
-    return datos.tableros.some(function (t) { return normalizar(t.titulo) === n; });
-  }
-  function actividad(t) {
-    var n = 0;
-    postsDe(t.no).forEach(function (p) { n += 1 + p.respuestas.length; });
-    return n;
-  }
-  function postsDe(tablero) {
-    return datos.posts.filter(function (p) { return p.tablero === tablero; });
-  }
-
-  /* ---------- Utilidades ---------- */
-  function $(id) { return document.getElementById(id); }
-
-  function el(tag, props, hijos) {
-    var e = document.createElement(tag);
-    props = props || {};
-    for (var k in props) {
-      if (k === 'texto') e.textContent = props[k];
-      else if (k === 'clase') e.className = props[k];
-      else e.setAttribute(k, props[k]);
-    }
-    (hijos || []).forEach(function (h) {
-      e.appendChild(typeof h === 'string' ? document.createTextNode(h) : h);
-    });
-    return e;
-  }
-
-  function dosD(n) { return (n < 10 ? '0' : '') + n; }
-  function claveDe(d) { return d.getFullYear() + '-' + dosD(d.getMonth() + 1) + '-' + dosD(d.getDate()); }
-  function claveDia(iso) { return claveDe(new Date(iso)); }
-
-  // Solo muestra la hora (HH:MM)
-  function formatoFecha(iso) {
-    var d = new Date(iso);
-    return dosD(d.getHours()) + ':' + dosD(d.getMinutes());
-  }
-
-  /* ---------- Rutas ---------- */
+  /* ---------- Enrutamiento por Hash ---------- */
   function ruta() {
     var h = location.hash.replace('#', ''), m;
     if (h === 'chats') {
@@ -200,10 +248,11 @@
     estado.fecha = null;
     estado.texto = '';
     estado.pagina = 1;
-    $('q').value = '';
+    if ($('q')) $('q').value = '';
+    if ($('btn-limpiar-q')) $('btn-limpiar-q').hidden = true;
   }
 
-  /* ---------- Acciones de Borrado y Solicitud MP ---------- */
+  /* ---------- Acciones de Borrado y Solicitudes MP ---------- */
   async function borrarItem(tipo, no, postPadreNo) {
     try {
       var url = tipo === 'tablero' ? '/api/tableros/' + no :
@@ -249,54 +298,57 @@
     }
   }
 
-  /* ---------- Dibujar Metadatos (SIN IDs públicos y solo hora) ---------- */
-  function meta(item, no, tipoItem, postPadreNo) {
-    var partes = [
-      'por ',
-      el('strong', { texto: item.nombre }),
-      ' · ' + formatoFecha(item.fecha) + ' · no.' + no
-    ];
-
-    if (item.permite_mp && tipoItem) {
-      var btnCon = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp ]' });
-      btnCon.addEventListener('click', function (e) {
-        e.preventDefault();
-        enviarSolicitudMP(tipoItem, no);
-      });
-      partes.push(btnCon);
-    }
-
-    var puedeBorrar = Boolean(adminKey) || Boolean(item.es_mio);
-    if (puedeBorrar && tipoItem) {
-      var btnDel = el('a', { href: '#', clase: 'btn-borrar', texto: '[ borrar ]' });
-      btnDel.addEventListener('click', function (e) {
-        e.preventDefault();
-        if (btnDel.dataset.confirmado === '1') {
-          borrarItem(tipoItem, no, postPadreNo);
-        } else {
-          btnDel.dataset.confirmado = '1';
-          btnDel.textContent = '[ ¿seguro? clic de nuevo ]';
-          setTimeout(function () {
-            if (btnDel.parentNode) {
-              btnDel.dataset.confirmado = '';
-              btnDel.textContent = '[ borrar ]';
-            }
-          }, 3500);
-        }
-      });
-      partes.push(btnDel);
-    }
-
-    return el('p', { clase: 'post-meta' }, partes);
+  function crearBotonBorrar(tipoItem, no, postPadreNo) {
+    var btnDel = el('a', { href: '#', clase: 'btn-borrar', texto: '[ borrar ]' });
+    btnDel.addEventListener('click', function (e) {
+      e.preventDefault();
+      if (btnDel.dataset.confirmado === '1') {
+        borrarItem(tipoItem, no, postPadreNo);
+      } else {
+        btnDel.dataset.confirmado = '1';
+        btnDel.textContent = '[ ¿confirmar borrado? ]';
+        setTimeout(function () {
+          if (btnDel.parentNode) {
+            btnDel.dataset.confirmado = '';
+            btnDel.textContent = '[ borrar ]';
+          }
+        }, 3500);
+      }
+    });
+    return btnDel;
   }
 
+  /* ---------- Metadatos compactos (sin IDs públicos) ---------- */
+  function meta(item, no) {
+    return el('p', { clase: 'post-meta' }, [
+      'por ',
+      el('strong', { texto: item.nombre }),
+      ' · ',
+      el('span', { texto: formatoHora(item.fecha), title: formatoFechaCompleta(item.fecha) }),
+      ' · no.' + no
+    ]);
+  }
+
+  /* ---------- Renderizado Principal ---------- */
   function render() {
     var r = ruta();
-    if (r.tablero !== ambitoPrevio) { limpiarFiltros(); ambitoPrevio = r.tablero; }
+    if (r.tablero !== ambitoPrevio) {
+      limpiarFiltros();
+      ambitoPrevio = r.tablero;
+    }
     var enChats = r.vista === 'chats';
     var enHilo = r.vista === 'hilo';
 
+    // Actualizar navegación superior
+    if ($('nav-foro')) $('nav-foro').className = !enChats ? 'activo' : '';
+    if ($('nav-chats')) {
+      var pend = estado.pendientes.length;
+      $('nav-chats').textContent = pend > 0 ? '[ chats (' + pend + ') ]' : '[ chats ]';
+      $('nav-chats').className = enChats ? 'activo' : '';
+    }
+
     renderTableros(r);
+    actualizarSelectorTableros(r);
     renderCalendario(r);
     renderInfoTablero(r);
     renderPanelUsuario(r);
@@ -329,22 +381,33 @@
     if ($('toggle-ver-id')) {
       $('toggle-ver-id').textContent = estado.verMiId ? '[ ocultar ]' : '[ ver ]';
     }
+
+    var maxMsgId = 0;
+    estado.contactos.forEach(function (c) {
+      if (c.ultimo_msg_id > maxMsgId) maxMsgId = c.ultimo_msg_id;
+    });
+    var hayNovedadMP = estado.pendientes.length > 0 || (maxMsgId > estado.ultimoMsgGlobalVisto && r.vista !== 'chats');
+
     if ($('link-chats')) {
       var pend = estado.pendientes.length;
-      $('link-chats').textContent = pend > 0 ? '[ chats (' + pend + ') ]' : '[ chats ]';
-      $('link-chats').className = r.vista === 'chats' ? 'activo' : '';
+      $('link-chats').textContent = pend > 0
+        ? '[ chats (' + pend + ' solicitud' + (pend > 1 ? 'es' : '') + ') ]'
+        : (hayNovedadMP ? '[ chats · nuevo ]' : '[ chats privados ]');
+      $('link-chats').className = 'btn-sesion-chats' + (hayNovedadMP ? ' con-aviso' : '');
     }
-    if ($('toggle-privacidad')) {
-      $('toggle-privacidad').textContent = estado.ocultarMp
-        ? '[ privacidad: oculta ]'
-        : '[ privacidad: visible ]';
+
+    if ($('estado-privacidad-texto') && $('toggle-privacidad')) {
+      $('estado-privacidad-texto').textContent = estado.ocultarMp
+        ? 'solicitudes mp: ocultas'
+        : 'solicitudes mp: activas';
+      $('toggle-privacidad').textContent = estado.ocultarMp ? '[ activar ]' : '[ ocultar ]';
     }
 
     var est = $('estado-admin');
     if (!est) return;
     est.innerHTML = '';
     if (adminKey) {
-      est.appendChild(el('strong', { texto: 'admin activo ' }));
+      est.appendChild(el('strong', { texto: 'modo admin activo ' }));
       var salir = el('a', { href: '#', texto: '[ salir ]' });
       salir.addEventListener('click', function (e) {
         e.preventDefault();
@@ -354,7 +417,7 @@
       });
       est.appendChild(salir);
     } else {
-      var entrar = el('a', { href: '#', texto: '[ entrar como admin ]' });
+      var entrar = el('a', { href: '#', texto: '[ modo admin ]' });
       entrar.addEventListener('click', function (e) {
         e.preventDefault();
         $('form-admin').hidden = false;
@@ -364,14 +427,28 @@
     }
   }
 
+  /* ---------- Bandeja y Conversación MP (#chats) ---------- */
   function renderPanelMP() {
     var solDiv = $('mp-solicitudes');
     var conDiv = $('mp-contactos');
     if (!solDiv || !conDiv) return;
 
+    // Marcar novedades vistas al entrar a #chats
+    var maxId = 0;
+    estado.contactos.forEach(function (c) {
+      if (c.ultimo_msg_id > maxId) maxId = c.ultimo_msg_id;
+    });
+    if (maxId > estado.ultimoMsgGlobalVisto) {
+      estado.ultimoMsgGlobalVisto = maxId;
+      localStorage.setItem('daithona_last_mp_seen', String(maxId));
+    }
+
     solDiv.innerHTML = '';
     if (estado.pendientes.length) {
-      solDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'solicitudes pendientes (' + estado.pendientes.length + '):' }));
+      solDiv.appendChild(el('p', {
+        clase: 'mp-subtitulo',
+        texto: 'solicitudes pendientes (' + estado.pendientes.length + '):'
+      }));
       estado.pendientes.forEach(function (s) {
         var btnOk = el('a', { href: '#', texto: '[ aceptar ]' });
         btnOk.addEventListener('click', async function (e) {
@@ -396,7 +473,7 @@
         });
 
         solDiv.appendChild(el('div', { clase: 'mp-item' }, [
-          el('span', { texto: 'solicitud de ' + s.de_nombre + ' · ' }),
+          el('span', { texto: 'de ' + s.de_nombre + ' (' + formatoHora(s.fecha) + ') · ' }),
           btnOk, ' ', btnNo
         ]));
       });
@@ -405,27 +482,32 @@
 
     conDiv.innerHTML = '';
     if (!estado.contactos.length) {
-      conDiv.appendChild(el('p', { clase: 'vacio', texto: 'todavía no tienes chats activos. haz clic en [ + mp ] junto a un usuario en el foro para enviar solicitud.' }));
+      conDiv.appendChild(el('p', {
+        clase: 'vacio',
+        texto: 'no tienes conversaciones activas. haz clic en [ + mp ] en cualquier publicación para enviar una solicitud.'
+      }));
     } else {
-      conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'tus chats activos:' }));
+      conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'conversaciones activas:' }));
       var lista = el('div', { clase: 'mp-lista-chats' });
       estado.contactos.forEach(function (c) {
+        var activo = estado.chatActivo === c.otro_id;
+        var item = el('div', { clase: 'mp-item' + (activo ? ' activo' : '') });
         var a = el('a', { href: '#', texto: c.etiqueta });
-        if (estado.chatActivo === c.otro_id) a.style.fontWeight = 'bold';
         a.addEventListener('click', function (e) {
           e.preventDefault();
           abrirChatMP(c.otro_id, c.etiqueta);
         });
-        lista.appendChild(el('div', { clase: 'mp-item' }, [a]));
+        item.appendChild(a);
+        lista.appendChild(item);
       });
       conDiv.appendChild(lista);
     }
   }
 
-  /* ---------- Chat Privado en la Pestaña #chats ---------- */
   function limpiarImagenMP() {
     if ($('mp-imagen')) $('mp-imagen').value = '';
     if ($('mp-preview-box')) $('mp-preview-box').hidden = true;
+    if ($('mp-preview-thumb')) $('mp-preview-thumb').src = '';
     if ($('mp-preview-nombre')) $('mp-preview-nombre').textContent = '';
   }
 
@@ -480,7 +562,10 @@
 
   function crearNodoMensajeMP(m) {
     var hijos = [
-      el('span', { clase: 'mp-msg-autor', texto: (m.es_mio ? 'tú' : 'contacto') + ' · ' + formatoFecha(m.fecha) })
+      el('span', {
+        clase: 'mp-msg-autor',
+        texto: (m.es_mio ? 'tú' : 'contacto') + ' · ' + formatoHora(m.fecha)
+      })
     ];
     if (m.contenido) {
       hijos.push(document.createTextNode(m.contenido));
@@ -488,10 +573,7 @@
     if (m.imagen) {
       var img = el('img', { src: m.imagen, alt: 'imagen adjunta', class: 'mp-msg-img' });
       img.addEventListener('click', function () {
-        var w = window.open();
-        if (w) {
-          w.document.write('<img src="' + m.imagen + '" style="max-width:100%;height:auto;">');
-        }
+        abrirLightbox(m.imagen);
       });
       hijos.push(img);
     }
@@ -505,7 +587,7 @@
 
     if (ultimoMsgIdChat === 0 && !lista.length) {
       caja.innerHTML = '';
-      caja.appendChild(el('p', { clase: 'vacio', texto: 'no hay mensajes aún. ¡di hola!' }));
+      caja.appendChild(el('p', { clase: 'vacio', texto: 'no hay mensajes todavía. ¡escribe el primero!' }));
       return;
     }
 
@@ -549,6 +631,7 @@
     }
   }
 
+  /* ---------- Tableros y Selector de Creación ---------- */
   function renderTableros(r) {
     var ul = $('lista-tableros');
     ul.innerHTML = '';
@@ -572,10 +655,32 @@
       lista.sort(function (a, b) { return b.no - a.no; });
     }
     lista.slice(0, MAX_TABLEROS).forEach(function (t) {
+      var totalPosts = postsDe(t.no).length;
       var a = el('a', { href: '#tablero-' + t.no, texto: t.titulo });
       if (r.tablero === t.no) a.className = 'activo';
-      ul.appendChild(el('li', {}, [a]));
+      var badge = el('span', {
+        clase: 'tablero-contador',
+        texto: '(' + totalPosts + ')',
+        title: totalPosts + (totalPosts === 1 ? ' post' : ' posts')
+      });
+      ul.appendChild(el('li', {}, [a, badge]));
     });
+  }
+
+  function actualizarSelectorTableros(r) {
+    var sel = $('select-tablero');
+    if (!sel) return;
+    var valorPrevio = r.tablero ? String(r.tablero) : sel.value;
+    sel.innerHTML = '';
+    sel.appendChild(el('option', { value: '', texto: 'foro libre (general)' }));
+    datos.tableros.forEach(function (t) {
+      sel.appendChild(el('option', { value: String(t.no), texto: t.titulo }));
+    });
+    if (r.tablero) {
+      sel.value = String(r.tablero);
+    } else if (valorPrevio) {
+      sel.value = valorPrevio;
+    }
   }
 
   function renderInfoTablero(r) {
@@ -585,14 +690,32 @@
     var t = r.tableroObj;
     c.innerHTML = '';
     var cuerpo = el('div', { clase: 'cuerpo' });
-    if (t.thumb) cuerpo.appendChild(el('img', { src: t.thumb, alt: '', clase: 'tablero-banner' }));
+    if (t.thumb) {
+      var img = el('img', { src: t.thumb, alt: t.titulo, clase: 'tablero-banner' });
+      img.addEventListener('click', function () { abrirLightbox(t.thumb); });
+      cuerpo.appendChild(img);
+    }
     cuerpo.appendChild(el('h2', { texto: t.titulo }));
-    cuerpo.appendChild(meta(t, t.no, 'tablero'));
+    cuerpo.appendChild(meta(t, t.no));
     cuerpo.appendChild(el('p', { clase: 'contenido', texto: t.descripcion }));
-    cuerpo.appendChild(el('p', {}, [el('a', { href: '#', texto: '< ir al foro libre' })]));
+
+    var acciones = [el('a', { href: '#', texto: '< ir al foro libre' })];
+    if (t.permite_mp) {
+      var btnMp = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp al creador ]' });
+      btnMp.addEventListener('click', function (e) {
+        e.preventDefault();
+        enviarSolicitudMP('tablero', t.no);
+      });
+      acciones.push(btnMp);
+    }
+    if (Boolean(adminKey) || Boolean(t.es_mio)) {
+      acciones.push(crearBotonBorrar('tablero', t.no));
+    }
+    cuerpo.appendChild(el('p', { clase: 'post-pie-acciones' }, acciones));
     c.appendChild(cuerpo);
   }
 
+  /* ---------- Calendario ---------- */
   function renderCalendario(r) {
     var conPosts = {};
     postsDe(r.tablero).forEach(function (p) { conPosts[claveDia(p.fecha)] = true; });
@@ -639,23 +762,53 @@
     }
   }
 
-  function articuloPost(p) {
+  /* ---------- Feed de Publicaciones ---------- */
+  function articuloPost(p, enVistaGlobal) {
     var n = p.respuestas.length;
-    var resumen = p.contenido.length > 220 ? p.contenido.slice(0, 220) + '…' : p.contenido;
+    var resumen = p.contenido.length > 240 ? p.contenido.slice(0, 240) + '…' : p.contenido;
     var art = el('article', { clase: 'post', id: 'post-' + p.no });
+
     if (p.thumb) {
-      art.appendChild(el('a', { href: '#hilo-' + p.no, clase: 'post-thumb' },
-        [el('img', { src: p.thumb, alt: p.titulo })]));
+      art.appendChild(el('a', { href: '#hilo-' + p.no, clase: 'post-thumb' }, [
+        el('img', { src: p.thumb, alt: p.titulo, loading: 'lazy' })
+      ]));
     }
+
+    var cabeceraTitulo = [el('h3', {}, [el('a', { href: '#hilo-' + p.no, texto: p.titulo })])];
+    if (enVistaGlobal && p.tablero) {
+      var tabObj = buscarTablero(p.tablero);
+      if (tabObj) {
+        cabeceraTitulo.push(
+          el('a', { href: '#tablero-' + tabObj.no, clase: 'badge-tablero', texto: tabObj.titulo })
+        );
+      }
+    }
+
+    var acciones = [
+      el('a', { href: '#hilo-' + p.no, texto: '[ abrir hilo ]' }),
+      el('span', { clase: 'post-respuestas', texto: n + (n === 1 ? ' respuesta' : ' respuestas') })
+    ];
+
+    if (p.permite_mp) {
+      var btnCon = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp ]' });
+      btnCon.addEventListener('click', function (e) {
+        e.preventDefault();
+        enviarSolicitudMP('post', p.no);
+      });
+      acciones.push(btnCon);
+    }
+
+    if (Boolean(adminKey) || Boolean(p.es_mio)) {
+      acciones.push(crearBotonBorrar('post', p.no));
+    }
+
     art.appendChild(el('div', { clase: 'post-info' }, [
-      el('h3', {}, [el('a', { href: '#hilo-' + p.no, texto: p.titulo })]),
-      meta(p, p.no, 'post'),
+      el('div', { clase: 'post-cabecera-titulo' }, cabeceraTitulo),
+      meta(p, p.no),
       el('p', { clase: 'post-resumen contenido', texto: resumen }),
-      el('p', {}, [
-        el('a', { href: '#hilo-' + p.no, texto: '[ responder ]' }),
-        el('span', { clase: 'post-respuestas', texto: n + (n === 1 ? ' respuesta' : ' respuestas') })
-      ])
+      el('p', { clase: 'post-pie-acciones' }, acciones)
     ]));
+
     return art;
   }
 
@@ -699,7 +852,9 @@
     var lista = postsDe(r.tablero).filter(function (p) {
       if (estado.fecha && claveDia(p.fecha) !== estado.fecha) return false;
       if (estado.texto) {
-        var h = (p.titulo + ' ' + p.contenido + ' ' + p.nombre).toLowerCase();
+        var tabObj = p.tablero ? buscarTablero(p.tablero) : null;
+        var tabNombre = tabObj ? tabObj.titulo : '';
+        var h = (p.titulo + ' ' + p.contenido + ' ' + p.nombre + ' ' + tabNombre).toLowerCase();
         if (h.indexOf(estado.texto) < 0) return false;
       }
       return true;
@@ -711,14 +866,17 @@
     if (!lista.length) {
       if (!tabs.length) {
         var filtrado = estado.fecha || estado.texto;
-        cont.appendChild(el('p', { clase: 'vacio',
-          texto: filtrado ? 'no hay posts ni tableros con ese filtro.' : 'todavía no hay posts. ¡crea el primero!' }));
+        cont.appendChild(el('p', {
+          clase: 'vacio',
+          texto: filtrado ? 'no hay posts ni tableros con ese filtro.' : 'todavía no hay posts. ¡crea el primero arriba!'
+        }));
       }
     } else {
       var inicio = (estado.pagina - 1) * POR_PAGINA;
+      var enVistaGlobal = r.vista === 'inicio';
       lista.slice(inicio, inicio + POR_PAGINA).forEach(function (p, i) {
         if (i > 0) cont.appendChild(el('hr'));
-        cont.appendChild(articuloPost(p));
+        cont.appendChild(articuloPost(p, enVistaGlobal));
       });
     }
     renderPaginacion(lista.length);
@@ -742,6 +900,7 @@
       });
       return a;
     }
+
     if (estado.pagina > 1) nav.appendChild(enlace('[< anterior]', estado.pagina - 1));
     for (var i = 1; i <= paginas; i++) {
       nav.appendChild(i === estado.pagina ? el('strong', { texto: '[' + i + ']' }) : enlace('[' + i + ']', i));
@@ -760,6 +919,7 @@
     $('filtro-texto').textContent = partes.join(' · ');
   }
 
+  /* ---------- Lectura de Hilos y Respuestas Anidadas ---------- */
   function actualizarIndicador() {
     var n = estado.respondiendoA;
     $('responder-a').hidden = !n;
@@ -782,6 +942,7 @@
       hiloActual = p.no;
       estado.respondiendoA = null;
       $('form-responder').reset();
+      limpiarPreviewArchivo('r');
       window.scrollTo(0, 0);
     }
 
@@ -789,27 +950,67 @@
     cont.innerHTML = '';
     var art = el('article', { clase: 'post post-completo' });
     if (p.thumb) {
-      art.appendChild(el('div', { clase: 'post-thumb' }, [el('img', { src: p.thumb, alt: p.titulo })]));
+      var imgOp = el('img', { src: p.thumb, alt: p.titulo });
+      imgOp.addEventListener('click', function () { abrirLightbox(p.thumb); });
+      art.appendChild(el('div', { clase: 'post-thumb' }, [imgOp]));
     }
+
+    var accionesOp = [];
+    if (p.permite_mp) {
+      var btnMpOp = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp ]' });
+      btnMpOp.addEventListener('click', function (e) {
+        e.preventDefault();
+        enviarSolicitudMP('post', p.no);
+      });
+      accionesOp.push(btnMpOp);
+    }
+    if (Boolean(adminKey) || Boolean(p.es_mio)) {
+      accionesOp.push(crearBotonBorrar('post', p.no));
+    }
+
     art.appendChild(el('div', { clase: 'post-info' }, [
       el('h3', { texto: p.titulo }),
-      meta(p, p.no, 'post'),
-      el('p', { clase: 'contenido', texto: p.contenido })
+      meta(p, p.no),
+      el('p', { clase: 'contenido', texto: p.contenido }),
+      accionesOp.length ? el('p', { clase: 'post-pie-acciones' }, accionesOp) : ''
     ]));
     cont.appendChild(art);
 
     var resp = $('hilo-respuestas');
     resp.innerHTML = '';
+
     function crearRespuesta(x, esPrincipal) {
-      var d = el('div', { clase: 'respuesta', id: 'r-' + x.no }, [
-        meta(x, x.no, 'respuesta', p.no)
-      ]);
-      if (x.imagen) d.appendChild(el('img', { src: x.imagen, alt: '' }));
+      var d = el('div', { clase: 'respuesta', id: 'r-' + x.no }, [meta(x, x.no)]);
+      if (x.imagen) {
+        var imgResp = el('img', { src: x.imagen, alt: 'imagen adjunta', loading: 'lazy' });
+        imgResp.addEventListener('click', function () { abrirLightbox(x.imagen); });
+        d.appendChild(imgResp);
+      }
       d.appendChild(el('p', { clase: 'contenido', texto: x.contenido }));
+
+      var accionesResp = [];
       if (esPrincipal) {
         var a = el('a', { href: '#', texto: '[ responder ]' });
-        a.addEventListener('click', function (e) { e.preventDefault(); responderA(x.no); });
-        d.appendChild(el('p', { clase: 'acciones' }, [a]));
+        a.addEventListener('click', function (e) {
+          e.preventDefault();
+          responderA(x.no);
+        });
+        accionesResp.push(a);
+      }
+      if (x.permite_mp) {
+        var btnMpR = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + mp ]' });
+        btnMpR.addEventListener('click', function (e) {
+          e.preventDefault();
+          enviarSolicitudMP('respuesta', x.no);
+        });
+        accionesResp.push(btnMpR);
+      }
+      if (Boolean(adminKey) || Boolean(x.es_mio)) {
+        accionesResp.push(crearBotonBorrar('respuesta', x.no, p.no));
+      }
+
+      if (accionesResp.length) {
+        d.appendChild(el('p', { clase: 'acciones' }, accionesResp));
       }
       return d;
     }
@@ -827,17 +1028,115 @@
     actualizarIndicador();
   }
 
-  /* ---------- Eventos ---------- */
+  /* ---------- Vistas previas de imágenes en formularios ---------- */
+  function configurarPreviewArchivo(prefijo, inputEl, boxEl, imgEl, quitarBtn, contenedorAviso) {
+    if (!inputEl || !boxEl || !imgEl) return;
+
+    inputEl.addEventListener('change', function () {
+      var archivo = inputEl.files[0];
+      if (!archivo) {
+        limpiarPreviewArchivo(prefijo);
+        return;
+      }
+      if (archivo.size > MAX_IMAGEN_BYTES) {
+        mostrarAviso(contenedorAviso, 'la imagen pesa demasiado (máximo 2 mb).', true);
+        limpiarPreviewArchivo(prefijo);
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function (ev) {
+        imgEl.src = ev.target.result;
+        boxEl.hidden = false;
+      };
+      reader.readAsDataURL(archivo);
+    });
+
+    if (quitarBtn) {
+      quitarBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        limpiarPreviewArchivo(prefijo);
+      });
+    }
+  }
+
+  function limpiarPreviewArchivo(prefijo) {
+    if (prefijo === 'crear') {
+      if ($('thumbnail')) $('thumbnail').value = '';
+      if ($('crear-preview-box')) $('crear-preview-box').hidden = true;
+      if ($('crear-preview-img')) $('crear-preview-img').src = '';
+    } else if (prefijo === 'r') {
+      if ($('r-imagen')) $('r-imagen').value = '';
+      if ($('r-preview-box')) $('r-preview-box').hidden = true;
+      if ($('r-preview-img')) $('r-preview-img').src = '';
+    }
+  }
+
+  function cambiarModoCreacion(tipo) {
+    var esTablero = tipo === 'tablero';
+    $('input-tipo').value = tipo;
+    $('tab-tipo-post').className = 'tab-creacion' + (!esTablero ? ' activo' : '');
+    $('tab-tipo-post').setAttribute('aria-selected', String(!esTablero));
+    $('tab-tipo-tablero').className = 'tab-creacion' + (esTablero ? ' activo' : '');
+    $('tab-tipo-tablero').setAttribute('aria-selected', String(esTablero));
+
+    $('campo-tablero-destino').hidden = esTablero;
+    $('label-titulo').textContent = esTablero ? 'nombre del tablero *' : 'título del post *';
+    $('titulo').placeholder = esTablero ? 'ej: música, arte, videojuegos...' : 'escribe un título claro...';
+    $('label-contenido').textContent = esTablero ? 'descripción del tablero *' : 'contenido *';
+    $('contenido').maxLength = esTablero ? 2000 : 5000;
+    $('contenido').placeholder = esTablero ? '¿de qué trata este tablero?' : 'escribe aquí tu mensaje...';
+    $('btn-publicar').textContent = esTablero ? 'crear tablero' : 'publicar post';
+    $('crear-contador').textContent = $('contenido').value.length + ' / ' + $('contenido').maxLength;
+    $('titulo').setCustomValidity('');
+  }
+
+  /* ---------- Registro de Eventos ---------- */
   window.addEventListener('hashchange', function () {
     estado.pagina = 1;
     render();
   });
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && $('lightbox') && !$('lightbox').hidden) {
+      cerrarLightbox();
+    }
+  });
+
+  if ($('lightbox')) {
+    $('lightbox-cerrar').addEventListener('click', cerrarLightbox);
+    $('lightbox').addEventListener('click', function (e) {
+      if (e.target === $('lightbox')) cerrarLightbox();
+    });
+  }
 
   $('logo').addEventListener('click', function (e) {
     e.preventDefault();
     limpiarFiltros();
     ir('');
   });
+
+  if ($('nav-foro')) {
+    $('nav-foro').addEventListener('click', function (e) {
+      e.preventDefault();
+      ir('');
+    });
+  }
+
+  if ($('nav-crear')) {
+    $('nav-crear').addEventListener('click', function (e) {
+      e.preventDefault();
+      if (ruta().vista !== 'inicio' && ruta().vista !== 'tablero') {
+        ir('');
+      }
+      setTimeout(function () {
+        if ($('details-crear')) {
+          $('details-crear').open = true;
+          $('details-crear').scrollIntoView({ behavior: 'smooth', block: 'center' });
+          if ($('titulo')) $('titulo').focus({ preventScroll: true });
+        }
+      }, 40);
+    });
+  }
 
   if ($('volver-desde-chats')) {
     $('volver-desde-chats').addEventListener('click', function (e) {
@@ -846,6 +1145,16 @@
     });
   }
 
+  if ($('ir-a-responder')) {
+    $('ir-a-responder').addEventListener('click', function (e) {
+      e.preventDefault();
+      $('responder').open = true;
+      $('responder').scrollIntoView({ behavior: 'smooth', block: 'center' });
+      $('r-comentario').focus({ preventScroll: true });
+    });
+  }
+
+  // Calendario
   $('cal-anterior').addEventListener('click', function (e) {
     e.preventDefault();
     estado.mes--;
@@ -866,12 +1175,23 @@
     renderCalendario(ruta());
   });
 
+  // Orden de tableros
   Array.prototype.forEach.call(document.querySelectorAll('#orden-tableros a'), function (a) {
     a.addEventListener('click', function (e) {
       e.preventDefault();
       estado.orden = a.getAttribute('data-orden');
       renderTableros(ruta());
     });
+  });
+
+  // Búsqueda
+  $('q').addEventListener('input', function () {
+    $('btn-limpiar-q').hidden = !$('q').value.length;
+  });
+
+  $('btn-limpiar-q').addEventListener('click', function () {
+    limpiarFiltros();
+    render();
   });
 
   $('form-busqueda').addEventListener('submit', function (e) {
@@ -887,6 +1207,7 @@
     render();
   });
 
+  // Sesión, Privacidad y Modo Admin
   if ($('toggle-ver-id')) {
     $('toggle-ver-id').addEventListener('click', function (e) {
       e.preventDefault();
@@ -933,6 +1254,7 @@
         method: 'POST',
         headers: { 'x-admin-key': clave }
       });
+      var data = await res.json().catch(function () { return {}; });
       if (res.ok) {
         adminKey = clave;
         sessionStorage.setItem('daithona_admin_key', clave);
@@ -940,7 +1262,7 @@
         $('admin-pass').value = '';
         render();
       } else {
-        mostrarAviso($('panel-usuario'), 'clave incorrecta.', true);
+        mostrarAviso($('panel-usuario'), data.error || 'clave incorrecta.', true);
       }
     });
   }
@@ -957,7 +1279,7 @@
       var btn = $('mp-eliminar-contacto');
       if (btn.dataset.confirmado !== '1') {
         btn.dataset.confirmado = '1';
-        btn.textContent = '[ ¿eliminar? clic de nuevo ]';
+        btn.textContent = '[ ¿confirmar eliminación? ]';
         setTimeout(function () {
           if (btn.parentNode) {
             btn.dataset.confirmado = '';
@@ -1002,8 +1324,13 @@
         limpiarImagenMP();
         return;
       }
-      $('mp-preview-nombre').textContent = 'imagen: ' + archivo.name;
-      $('mp-preview-box').hidden = false;
+      var reader = new FileReader();
+      reader.onload = function (ev) {
+        $('mp-preview-thumb').src = ev.target.result;
+        $('mp-preview-nombre').textContent = archivo.name;
+        $('mp-preview-box').hidden = false;
+      };
+      reader.readAsDataURL(archivo);
     });
 
     $('mp-quitar-imagen').addEventListener('click', function (e) {
@@ -1068,11 +1395,27 @@
     });
   }
 
+  // Pestañas y previews de formularios de creación / respuesta
+  if ($('tab-tipo-post')) {
+    $('tab-tipo-post').addEventListener('click', function () { cambiarModoCreacion('post'); });
+  }
+  if ($('tab-tipo-tablero')) {
+    $('tab-tipo-tablero').addEventListener('click', function () { cambiarModoCreacion('tablero'); });
+  }
+  if ($('contenido')) {
+    $('contenido').addEventListener('input', function () {
+      $('crear-contador').textContent = $('contenido').value.length + ' / ' + $('contenido').maxLength;
+    });
+  }
+
+  configurarPreviewArchivo('crear', $('thumbnail'), $('crear-preview-box'), $('crear-preview-img'), $('crear-quitar-img'), $('crear'));
+  configurarPreviewArchivo('r', $('r-imagen'), $('r-preview-box'), $('r-preview-img'), $('r-quitar-img'), $('responder'));
+
   // Crear post o tablero
   $('form-crear').addEventListener('submit', async function (e) {
     e.preventDefault();
     var f = e.target;
-    var tipo = f.elements.tipo.value;
+    var tipo = $('input-tipo').value;
     var nombre = f.elements.nombre.value.trim() || 'anónimo';
     var titulo = f.elements.titulo.value.trim();
     var contenido = f.elements.contenido.value.trim();
@@ -1090,18 +1433,19 @@
       return;
     }
 
-    var btnSubmit = f.querySelector('button[type="submit"]');
+    var btnSubmit = $('btn-publicar');
     btnSubmit.disabled = true;
     btnSubmit.textContent = 'publicando...';
 
     try {
-      var r = ruta();
       var formData = new FormData();
       formData.append('nombre', nombre);
       formData.append('titulo', titulo);
       formData.append('contenido', contenido);
       if (archivo) formData.append('thumbnail', archivo);
-      if (tipo === 'post' && r.tablero) formData.append('tablero', r.tablero);
+      if (tipo === 'post' && $('select-tablero').value) {
+        formData.append('tablero', $('select-tablero').value);
+      }
 
       var endpoint = tipo === 'tablero' ? '/api/tableros' : '/api/posts';
       var res = await fetch(endpoint, {
@@ -1116,24 +1460,28 @@
         return;
       }
 
+      f.reset();
+      limpiarPreviewArchivo('crear');
+      $('details-crear').open = false;
+      limpiarFiltros();
+
       if (tipo === 'tablero') {
         datos.tableros.unshift(data);
-        f.reset();
-        $('crear').querySelector('details').open = false;
-        limpiarFiltros();
+        cambiarModoCreacion('post');
         ir('tablero-' + data.no);
       } else {
         datos.posts.unshift(data);
-        f.reset();
-        $('crear').querySelector('details').open = false;
-        limpiarFiltros();
-        render();
+        if (data.tablero && ruta().tablero !== data.tablero) {
+          ir('tablero-' + data.tablero);
+        } else {
+          render();
+        }
       }
     } catch (err) {
       mostrarAviso($('crear'), 'error de red al publicar.', true);
     } finally {
       btnSubmit.disabled = false;
-      btnSubmit.textContent = 'publicar';
+      btnSubmit.textContent = tipo === 'tablero' ? 'crear tablero' : 'publicar post';
     }
   });
 
@@ -1153,7 +1501,7 @@
       return;
     }
 
-    var btnSubmit = f.querySelector('button[type="submit"]');
+    var btnSubmit = $('btn-responder');
     btnSubmit.disabled = true;
     btnSubmit.textContent = 'enviando...';
 
@@ -1182,13 +1530,20 @@
         p.bump = data.fecha;
       }
       f.reset();
+      limpiarPreviewArchivo('r');
       estado.respondiendoA = null;
       render();
+
+      // Desplazar suavemente hacia la respuesta recién publicada
+      setTimeout(function () {
+        var nodoNuevo = $('r-' + data.no);
+        if (nodoNuevo) nodoNuevo.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 60);
     } catch (err) {
       mostrarAviso($('responder'), 'error de red al responder.', true);
     } finally {
       btnSubmit.disabled = false;
-      btnSubmit.textContent = 'responder';
+      btnSubmit.textContent = 'enviar respuesta';
     }
   });
 
@@ -1198,12 +1553,11 @@
     actualizarIndicador();
   });
 
-  function limpiarValidez() { $('titulo').setCustomValidity(''); }
-  $('titulo').addEventListener('input', limpiarValidez);
-  Array.prototype.forEach.call($('form-crear').elements.tipo, function (rb) {
-    rb.addEventListener('change', limpiarValidez);
+  $('titulo').addEventListener('input', function () {
+    $('titulo').setCustomValidity('');
   });
 
+  // Inicio
   cargarDatosDesdeServidor(false);
   setInterval(cargarBandejaMP, 10000);
 })();
