@@ -17,6 +17,8 @@ const PORT = process.env.PORT || 3000;
 
 // La clave administrativa se lee exclusivamente desde variables de entorno
 const ADMIN_KEY = (process.env.ADMIN_KEY || '').trim();
+const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
+const RESEND_FROM = (process.env.RESEND_FROM || 'Daithona <onboarding@resend.dev>').trim();
 
 // 1. Conexión a PostgreSQL (Neon)
 const pool = new Pool({
@@ -119,6 +121,7 @@ async function inicializarBD() {
       id SERIAL PRIMARY KEY,
       username TEXT NOT NULL UNIQUE,
       username_lower TEXT NOT NULL UNIQUE,
+      email TEXT,
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
       user_id TEXT NOT NULL UNIQUE,
@@ -126,6 +129,17 @@ async function inicializarBD() {
       banner TEXT,
       bio TEXT NOT NULL DEFAULT '',
       creado_en TEXT NOT NULL
+    )
+  `);
+
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS codigos_verificacion (
+      email_lower TEXT PRIMARY KEY,
+      email_original TEXT NOT NULL,
+      codigo_hash TEXT NOT NULL,
+      expira_en BIGINT NOT NULL,
+      intentos INTEGER NOT NULL DEFAULT 0,
+      enviado_en BIGINT NOT NULL
     )
   `);
 
@@ -210,10 +224,12 @@ async function inicializarBD() {
   `);
 
   await pool.query(`ALTER TABLE mensajes_privados ADD COLUMN IF NOT EXISTS imagen TEXT`);
+  await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS email TEXT`);
   await pool.query(`ALTER TABLE tableros ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE respuestas ADD COLUMN IF NOT EXISTS autor_username TEXT`);
 
+  await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS idx_usuarios_email_lower ON usuarios_registrados (LOWER(email)) WHERE email IS NOT NULL`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_posts_bump ON posts (bump DESC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_posts_tablero ON posts (tablero)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_posts_username ON posts (LOWER(autor_username))`);
@@ -240,6 +256,43 @@ function verificarPassword(password, salt, hashGuardado) {
   const b = Buffer.from(hashGuardado, 'hex');
   if (a.length !== b.length) return false;
   return crypto.timingSafeEqual(a, b);
+}
+
+function esEmailValido(email) {
+  return typeof email === 'string' && email.length <= 120 && /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+}
+
+function hashearCodigo(emailLower, codigo) {
+  return crypto.createHash('sha256').update(`daithona_code_${emailLower}_${codigo}`).digest('hex');
+}
+
+async function enviarCorreoVerificacion(emailDestino, codigo) {
+  if (!RESEND_API_KEY) {
+    console.log(`[DAITHONA VERIFICACIÓN] Código para ${emailDestino}: ${codigo}`);
+    return { ok: false, sinConfigurar: true };
+  }
+
+  const respuesta = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${RESEND_API_KEY}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      from: RESEND_FROM,
+      to: [emailDestino],
+      subject: `Código de verificación de Daithona: ${codigo}`,
+      text: `Hola,\n\nTu código de verificación para crear tu cuenta en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`
+    })
+  });
+
+  if (!respuesta.ok) {
+    const detalle = await respuesta.text().catch(() => '');
+    console.error('Error al enviar correo con Resend:', respuesta.status, detalle);
+    return { ok: false, sinConfigurar: false };
+  }
+
+  return { ok: true };
 }
 
 function tokenAIdPublico(token) {
@@ -327,28 +380,208 @@ app.post('/api/admin/verificar', limitadorAdmin, (req, res) => {
   return res.status(401).json({ error: 'Clave de administrador incorrecta.' });
 });
 
+app.get('/api/admin/base-datos', async (req, res) => {
+  if (!esAdminValido(req)) {
+    return res.status(403).json({ error: 'Acceso denegado. Se requiere modo administrador.' });
+  }
+  try {
+    const [usuariosRes, tablerosRes, postsRes, statsRes] = await Promise.all([
+      pool.query(`
+        SELECT
+          u.id,
+          u.username,
+          u.email,
+          u.user_id,
+          u.avatar,
+          u.banner,
+          u.bio,
+          u.creado_en,
+          COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
+          (SELECT COUNT(*)::int FROM posts po WHERE LOWER(po.autor_username) = u.username_lower) AS total_posts,
+          (SELECT COUNT(*)::int FROM tableros ta WHERE LOWER(ta.autor_username) = u.username_lower) AS total_tableros,
+          (SELECT COUNT(*)::int FROM respuestas re WHERE LOWER(re.autor_username) = u.username_lower) AS total_respuestas,
+          (SELECT COUNT(*)::int FROM mensajes_privados mp WHERE mp.de_id = u.user_id) AS total_mps
+        FROM usuarios_registrados u
+        LEFT JOIN usuarios_privacidad p ON p.user_id = u.user_id
+        ORDER BY u.id DESC
+      `),
+      pool.query(`
+        SELECT no, titulo, descripcion, nombre, autor_id, autor_username, fecha
+        FROM tableros
+        ORDER BY no DESC
+      `),
+      pool.query(`
+        SELECT no, tablero, titulo, nombre, autor_id, autor_username, fecha
+        FROM posts
+        ORDER BY no DESC
+        LIMIT 100
+      `),
+      pool.query(`
+        SELECT
+          (SELECT COUNT(*)::int FROM usuarios_registrados) AS usuarios,
+          (SELECT COUNT(*)::int FROM tableros) AS tableros,
+          (SELECT COUNT(*)::int FROM posts) AS posts,
+          (SELECT COUNT(*)::int FROM respuestas) AS respuestas,
+          (SELECT COUNT(*)::int FROM mensajes_privados) AS mensajes_privados,
+          (SELECT COUNT(*)::int FROM solicitudes) AS solicitudes
+      `)
+    ]);
+
+    res.json({
+      stats: statsRes.rows[0],
+      usuarios: usuariosRes.rows,
+      tableros: tablerosRes.rows,
+      posts: postsRes.rows
+    });
+  } catch (err) {
+    console.error('Error al consultar base de datos admin:', err);
+    res.status(500).json({ error: 'No se pudo leer la base de datos.' });
+  }
+});
+
+app.delete('/api/admin/usuarios/:id', async (req, res) => {
+  if (!esAdminValido(req)) {
+    return res.status(403).json({ error: 'Acceso denegado.' });
+  }
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (!id) return res.status(400).json({ error: 'ID de usuario inválido.' });
+
+    const uRes = await pool.query('SELECT user_id, username_lower FROM usuarios_registrados WHERE id = $1', [id]);
+    const u = uRes.rows[0];
+    if (!u) return res.status(404).json({ error: 'El usuario no existe.' });
+
+    await pool.query('DELETE FROM usuarios_registrados WHERE id = $1', [id]);
+    await pool.query('DELETE FROM usuarios_privacidad WHERE user_id = $1', [u.user_id]);
+    await pool.query('DELETE FROM solicitudes WHERE de_id = $1 OR para_id = $1', [u.user_id]);
+    await pool.query('DELETE FROM mensajes_privados WHERE de_id = $1 OR para_id = $1', [u.user_id]);
+    await pool.query('UPDATE posts SET autor_username = NULL WHERE LOWER(autor_username) = $1', [u.username_lower]);
+    await pool.query('UPDATE tableros SET autor_username = NULL WHERE LOWER(autor_username) = $1', [u.username_lower]);
+    await pool.query('UPDATE respuestas SET autor_username = NULL WHERE LOWER(autor_username) = $1', [u.username_lower]);
+
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error al eliminar usuario desde admin:', err);
+    res.status(500).json({ error: 'No se pudo eliminar la cuenta.' });
+  }
+});
+
+app.post('/api/auth/enviar-codigo', limitadorAdmin, async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim();
+    if (!esEmailValido(email)) {
+      return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+    }
+
+    const emailLower = email.toLowerCase();
+    const yaRegistrado = await pool.query(
+      'SELECT id FROM usuarios_registrados WHERE LOWER(email) = $1',
+      [emailLower]
+    );
+    if (yaRegistrado.rows.length > 0) {
+      return res.status(409).json({ error: 'Ese correo electrónico ya está asociado a una cuenta.' });
+    }
+
+    const previo = await pool.query(
+      'SELECT enviado_en FROM codigos_verificacion WHERE email_lower = $1',
+      [emailLower]
+    );
+    const ahora = Date.now();
+    if (previo.rows[0] && (ahora - Number(previo.rows[0].enviado_en)) < 45 * 1000) {
+      return res.status(429).json({ error: 'Espera 45 segundos antes de pedir otro código.' });
+    }
+
+    const codigo = String(crypto.randomInt(100000, 1000000));
+    const codigoHash = hashearCodigo(emailLower, codigo);
+    const expiraEn = ahora + 15 * 60 * 1000;
+
+    await pool.query(
+      `INSERT INTO codigos_verificacion (email_lower, email_original, codigo_hash, expira_en, intentos, enviado_en)
+       VALUES ($1, $2, $3, $4, 0, $5)
+       ON CONFLICT (email_lower) DO UPDATE
+       SET email_original = $2, codigo_hash = $3, expira_en = $4, intentos = 0, enviado_en = $5`,
+      [emailLower, email, codigoHash, expiraEn, ahora]
+    );
+
+    const envio = await enviarCorreoVerificacion(email, codigo);
+    if (!envio.ok) {
+      if (envio.sinConfigurar) {
+        return res.status(503).json({
+          error: 'El servidor aún no tiene configurada la variable RESEND_API_KEY en Render para enviar correos.'
+        });
+      }
+      return res.status(502).json({ error: 'No se pudo enviar el correo. Verifica la dirección e intenta nuevamente.' });
+    }
+
+    res.json({ ok: true, mensaje: 'Código enviado a tu correo. Revisa tu bandeja de entrada o spam.' });
+  } catch (err) {
+    console.error('Error al enviar código de verificación:', err);
+    res.status(500).json({ error: 'Error al procesar el envío del código.' });
+  }
+});
+
 app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
   try {
     const username = String(req.body.username || '').trim();
+    const email = String(req.body.email || '').trim();
+    const codigo = String(req.body.codigo || '').trim();
     const password = String(req.body.password || '');
+    const passwordConfirm = String(req.body.passwordConfirm || '');
 
-    if (!/^[a-zA-Z0-9_]{3,20}$/.test(username)) {
+    if (username.length < 1 || username.length > 18) {
       return res.status(400).json({
-        error: 'El usuario debe tener entre 3 y 20 caracteres (solo letras, números o guion bajo).'
+        error: 'El usuario debe tener entre 1 y 18 caracteres.'
       });
     }
-    if (password.length < 6 || password.length > 100) {
+    if (!esEmailValido(email)) {
       return res.status(400).json({
-        error: 'La contraseña debe tener entre 6 y 100 caracteres.'
+        error: 'Ingresa un correo electrónico válido.'
       });
+    }
+    if (!/^\d{6}$/.test(codigo)) {
+      return res.status(400).json({
+        error: 'Ingresa el código de verificación de 6 dígitos enviado a tu correo.'
+      });
+    }
+    if (password.length < 1 || password.length > 18) {
+      return res.status(400).json({
+        error: 'La contraseña debe tener entre 1 y 18 caracteres.'
+      });
+    }
+    if (password !== passwordConfirm) {
+      return res.status(400).json({
+        error: 'Las contraseñas no coinciden.'
+      });
+    }
+
+    const emailLower = email.toLowerCase();
+    const verifRes = await pool.query(
+      'SELECT * FROM codigos_verificacion WHERE email_lower = $1',
+      [emailLower]
+    );
+    const verif = verifRes.rows[0];
+    if (!verif) {
+      return res.status(400).json({ error: 'Primero solicita un código de verificación para tu correo.' });
+    }
+    if (Date.now() > Number(verif.expira_en)) {
+      await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [emailLower]);
+      return res.status(400).json({ error: 'El código venció. Solicita uno nuevo.' });
+    }
+    if (verif.intentos >= 5) {
+      await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [emailLower]);
+      return res.status(400).json({ error: 'Demasiados intentos fallidos. Solicita un código nuevo.' });
+    }
+    if (hashearCodigo(emailLower, codigo) !== verif.codigo_hash) {
+      await pool.query('UPDATE codigos_verificacion SET intentos = intentos + 1 WHERE email_lower = $1', [emailLower]);
+      return res.status(400).json({ error: 'El código de verificación es incorrecto.' });
     }
 
     const existe = await pool.query(
-      'SELECT id FROM usuarios_registrados WHERE username_lower = $1',
-      [username.toLowerCase()]
+      'SELECT id FROM usuarios_registrados WHERE username_lower = $1 OR LOWER(email) = $2',
+      [username.toLowerCase(), emailLower]
     );
     if (existe.rows.length > 0) {
-      return res.status(409).json({ error: 'Ese nombre de usuario ya está ocupado.' });
+      return res.status(409).json({ error: 'Ese nombre de usuario o correo ya está en uso.' });
     }
 
     const { salt, hash } = hashearPassword(password);
@@ -359,12 +592,14 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
     const creadoEn = new Date().toISOString();
 
     const ins = await pool.query(
-      `INSERT INTO usuarios_registrados (username, username_lower, password_hash, password_salt, user_id, creado_en)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      `INSERT INTO usuarios_registrados (username, username_lower, email, password_hash, password_salt, user_id, creado_en)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING id, username, user_id, avatar, banner, bio, creado_en`,
-      [username, username.toLowerCase(), hash, salt, userId, creadoEn]
+      [username, username.toLowerCase(), email, hash, salt, userId, creadoEn]
     );
     const usuario = ins.rows[0];
+
+    await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [emailLower]);
 
     const sessionToken = 'sess_' + crypto.randomBytes(24).toString('hex');
     await pool.query(
