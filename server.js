@@ -1,22 +1,24 @@
 /* =====================================================
-   DAITHONA - server.js (v2.0 Completo)
-   Backend permanente con PostgreSQL (Neon), validación
-   binaria de imágenes (magic bytes), tokens anónimos,
-   privacidad, moderación y mensajes privados (MP).
+   DAITHONA - server.js (v2.1 Completo)
+   Backend permanente con PostgreSQL (Neon), cuentas
+   permanentes opcionales, modo invitado, perfiles
+   públicos, validación binaria de imágenes, privacidad,
+   moderación y mensajes privados (MP).
    ===================================================== */
 
 const express = require('express');
 const { Pool } = require('pg');
 const multer = require('multer');
 const crypto = require('crypto');
+const path = require('path');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// La clave administrativa se lee exclusivamente desde variables de entorno (sin secretos hardcodeados)
+// La clave administrativa se lee exclusivamente desde variables de entorno
 const ADMIN_KEY = (process.env.ADMIN_KEY || '').trim();
 
-// 1. Conexión a PostgreSQL (Neon) con manejo de errores de pool
+// 1. Conexión a PostgreSQL (Neon)
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false,
@@ -29,7 +31,7 @@ pool.on('error', (err) => {
   console.error('Error inesperado en el pool de PostgreSQL:', err.message);
 });
 
-// 2. Limitador de tasa (Rate Limiter) en memoria para prevenir spam y fuerza bruta
+// 2. Limitador de tasa (Rate Limiter) en memoria
 const cubetasRateLimit = new Map();
 
 function crearRateLimiter(ventanaMs, maxPeticiones, mensajeError) {
@@ -55,7 +57,6 @@ function crearRateLimiter(ventanaMs, maxPeticiones, mensajeError) {
   };
 }
 
-// Limpieza periódica de cubetas expiradas cada 5 minutos
 setInterval(() => {
   const ahora = Date.now();
   for (const [clave, valor] of cubetasRateLimit.entries()) {
@@ -65,38 +66,21 @@ setInterval(() => {
 
 const limitadorPublicar = crearRateLimiter(60 * 1000, 12, 'Estás publicando demasiado rápido. Espera unos segundos.');
 const limitadorMP = crearRateLimiter(30 * 1000, 25, 'Demasiados mensajes seguidos. Espera un momento.');
-const limitadorAdmin = crearRateLimiter(60 * 1000, 8, 'Demasiados intentos de administrador. Espera 1 minuto.');
+const limitadorAdmin = crearRateLimiter(60 * 1000, 8, 'Demasiados intentos. Espera 1 minuto.');
 
-// 3. Validación real de imágenes mediante Magic Bytes (no confía solo en el MIME del navegador)
+// 3. Validación real de imágenes mediante Magic Bytes
 function detectarTipoImagenReal(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
-
-  // JPEG: FF D8 FF
-  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
-    return 'image/jpeg';
-  }
-
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
   if (
     buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 &&
     buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a
-  ) {
-    return 'image/png';
-  }
-
-  // GIF: GIF87a o GIF89a
+  ) return 'image/png';
   const header6 = buffer.subarray(0, 6).toString('ascii');
-  if (header6 === 'GIF87a' || header6 === 'GIF89a') {
-    return 'image/gif';
-  }
-
-  // WEBP: RIFF....WEBP
+  if (header6 === 'GIF87a' || header6 === 'GIF89a') return 'image/gif';
   const riff = buffer.subarray(0, 4).toString('ascii');
   const webp = buffer.subarray(8, 12).toString('ascii');
-  if (riff === 'RIFF' && webp === 'WEBP') {
-    return 'image/webp';
-  }
-
+  if (riff === 'RIFF' && webp === 'WEBP') return 'image/webp';
   return null;
 }
 
@@ -105,7 +89,7 @@ function archivoADataUrlSegura(file) {
   const mimeReal = detectarTipoImagenReal(file.buffer);
   if (!mimeReal) {
     return {
-      error: 'El archivo no es una imagen válida (solo se aceptan JPG, PNG, WEBP o GIF reales).',
+      error: 'El archivo no es una imagen válida (solo JPG, PNG, WEBP o GIF reales).',
       dataUrl: null
     };
   }
@@ -115,13 +99,12 @@ function archivoADataUrlSegura(file) {
   };
 }
 
-// Configuración de Multer en memoria (máx. 2 MB)
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 2 * 1024 * 1024 }
 });
 
-// 4. Migraciones no destructivas de PostgreSQL (preserva todos los datos existentes en Neon)
+// 4. Migraciones no destructivas de PostgreSQL
 async function inicializarBD() {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS secuencia (
@@ -226,7 +209,6 @@ async function inicializarBD() {
     )
   `);
 
-  // Columnas e índices adicionales compatibles con tablas previas
   await pool.query(`ALTER TABLE mensajes_privados ADD COLUMN IF NOT EXISTS imagen TEXT`);
   await pool.query(`ALTER TABLE tableros ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS autor_username TEXT`);
@@ -246,7 +228,6 @@ async function obtenerSiguienteNo() {
   return res.rows[0].ultimo_no;
 }
 
-// Hash seguro con scrypt nativo de Node.js (sin dependencias externas)
 function hashearPassword(password, saltExistente) {
   const salt = saltExistente || crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -261,7 +242,6 @@ function verificarPassword(password, salt, hashGuardado) {
   return crypto.timingSafeEqual(a, b);
 }
 
-// Convierte el token de invitado en un ID público corto de 5 caracteres
 function tokenAIdPublico(token) {
   if (!token || typeof token !== 'string') return null;
   const limpio = token.trim();
@@ -270,7 +250,6 @@ function tokenAIdPublico(token) {
   return crypto.createHash('sha256').update('daithona_salt_' + limpio).digest('hex').slice(0, 5);
 }
 
-// Resuelve identidad: si hay sesión de cuenta válida usa su user_id y username; si no, modo invitado
 async function resolverActor(req) {
   const sessionToken = String(req.headers['x-session-token'] || '').trim();
   if (sessionToken) {
@@ -314,8 +293,29 @@ async function resolverActor(req) {
   };
 }
 
-// Comparación en tiempo constante para evitar timing attacks
 function esAdminValido(req) {
+  if (!ADMIN_KEY) return false;
+  const clave = String(req.headers['x-admin-key'] || '').trim();
+  if (!clave) return false;
+  const a = Buffer.from(clave, 'utf8');
+  const b = Buffer.from(ADMIN_KEY, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+// 5. Middlewares de seguridad, JSON y archivos estáticos
+app.disable('x-powered-by');
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  next();
+});
+
+app.use(express.json({ limit: '50kb' }));
+app.use(express.static(path.join(__dirname, 'public')));
+app.use(express.static(__dirname));
+
 // 6. Rutas de Administrador, Cuentas, Perfiles y Privacidad
 app.post('/api/admin/verificar', limitadorAdmin, (req, res) => {
   if (!ADMIN_KEY) {
@@ -327,7 +327,6 @@ app.post('/api/admin/verificar', limitadorAdmin, (req, res) => {
   return res.status(401).json({ error: 'Clave de administrador incorrecta.' });
 });
 
-// Registro de nueva cuenta permanente
 app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
   try {
     const username = String(req.body.username || '').trim();
@@ -390,7 +389,6 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
   }
 });
 
-// Inicio de sesión
 app.post('/api/auth/login', limitadorAdmin, async (req, res) => {
   try {
     const username = String(req.body.username || '').trim();
@@ -432,7 +430,6 @@ app.post('/api/auth/login', limitadorAdmin, async (req, res) => {
   }
 });
 
-// Cerrar sesión de cuenta
 app.post('/api/auth/logout', async (req, res) => {
   try {
     const sessionToken = String(req.headers['x-session-token'] || '').trim();
@@ -445,7 +442,6 @@ app.post('/api/auth/logout', async (req, res) => {
   }
 });
 
-// Actualizar foto de perfil, banner y biografía
 app.post(
   '/api/perfil/editar',
   limitadorPublicar,
@@ -499,7 +495,6 @@ app.post(
   }
 );
 
-// Consultar perfil público de un usuario registrado y toda su actividad
 app.get('/api/perfiles/:username', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -581,7 +576,7 @@ app.post('/api/usuario/privacidad', async (req, res) => {
   }
 });
 
-// 7. Obtener datos públicos del foro (incluye username y avatar de autores registrados)
+// 7. Obtener datos públicos del foro
 app.get('/api/datos', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -720,7 +715,7 @@ app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (
   }
 });
 
-// Borrar tablero (solo creador o admin)
+// Borrar tablero
 app.delete('/api/tableros/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -798,7 +793,7 @@ app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req
   }
 });
 
-// Borrar publicación (solo autor o admin)
+// Borrar publicación
 app.delete('/api/posts/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -883,7 +878,7 @@ app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen')
   }
 });
 
-// Borrar respuesta (solo autor o admin)
+// Borrar respuesta
 app.delete('/api/respuestas/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -907,10 +902,7 @@ app.delete('/api/respuestas/:no', async (req, res) => {
   }
 });
 
-// =====================================================
 // 8. Sistema de Solicitudes y Mensajes Privados (MP)
-// =====================================================
-
 app.get('/api/mp/bandeja', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -1203,7 +1195,6 @@ app.post('/api/mp/chat/:otroId', limitadorMP, upload.single('imagen'), async (re
   }
 });
 
-// Manejador centralizado de errores (Multer y otros)
 app.use((err, _req, res, _next) => {
   if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
     return res.status(400).json({ error: 'La imagen supera el límite máximo de 2 MB.' });
@@ -1216,7 +1207,7 @@ app.use((err, _req, res, _next) => {
 inicializarBD()
   .then(() => {
     app.listen(PORT, () => {
-      console.log(`Servidor de Daithona v2.0 corriendo en http://localhost:${PORT}`);
+      console.log(`Servidor de Daithona v2.1 corriendo en http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
