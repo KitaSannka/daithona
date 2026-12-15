@@ -231,6 +231,12 @@
       if ($('nav-admin-db')) {
         $('nav-admin-db').hidden = !soyAdmin();
       }
+      if ($('tab-tipo-tablero')) {
+        $('tab-tipo-tablero').hidden = !Boolean(estado.cuenta);
+        if (!estado.cuenta && $('input-tipo') && $('input-tipo').value === 'tablero') {
+          cambiarModoCreacion('post');
+        }
+      }
       actualizarCamposNombreCuenta();
       renderPanelUsuario(ruta());
       if (ruta().vista === 'chats') {
@@ -376,9 +382,9 @@
       var p = buscarPost(postNo);
       if (p) p.permite_comentarios = permitir;
       render();
-      mostrarAviso(
+      renderAviso(
         $('centro'),
-        permitir ? 'comentarios habilitados en esta bitácora.' : 'comentarios deshabilitados en esta bitácora.',
+        permitir ? 'comentarios habilitados en este blog.' : 'comentarios deshabilitados en este blog.',
         false
       );
     } catch (e) {
@@ -1245,7 +1251,7 @@
 
     var cabeceraTitulo = [el('h3', {}, [el('a', { href: '#hilo-' + p.no, texto: p.titulo })])];
     if (esBitacora) {
-      cabeceraTitulo.push(el('span', { clase: 'badge-bitacora', texto: 'bitácora' }));
+      cabeceraTitulo.push(el('span', { clase: 'badge-bitacora', texto: 'blog' }));
     } else if (enVistaGlobal && p.tablero) {
       var tabObj = buscarTablero(p.tablero);
       if (tabObj) {
@@ -1256,7 +1262,7 @@
     }
 
     var acciones = [
-      el('a', { href: '#hilo-' + p.no, texto: esBitacora ? '[ leer bitácora ]' : '[ abrir hilo ]' })
+      el('a', { href: '#hilo-' + p.no, texto: esBitacora ? '[ leer blog ]' : '[ abrir hilo ]' })
     ];
 
     if (esBitacora && numEntregas > 0) {
@@ -1447,7 +1453,7 @@
 
     var tituloCab = [el('h3', { texto: p.titulo })];
     if (esBitacora) {
-      tituloCab.push(el('span', { clase: 'badge-bitacora', texto: 'bitácora · parte 1' }));
+      tituloCab.push(el('span', { clase: 'badge-bitacora', texto: 'blog · parte 1' }));
     }
 
     var accionesOp = [];
@@ -1520,7 +1526,7 @@
           el('div', { clase: 'bitacora-entrega-cab' }, cabHijos)
         ]);
         if (ent.imagen) {
-          var imgEnt = el('img', { src: ent.imagen, alt: 'imagen de bitácora', loading: 'lazy' });
+          var imgEnt = el('img', { src: ent.imagen, alt: 'imagen de blog', loading: 'lazy' });
           imgEnt.addEventListener('click', function () { abrirLightbox(ent.imagen); });
           bloque.appendChild(imgEnt);
         }
@@ -1877,7 +1883,7 @@
     $('label-titulo').textContent = esTablero
       ? 'nombre del tablero *'
       : esBitacora
-        ? 'título de la bitácora *'
+        ? 'título del blog *'
         : 'título del post *';
     $('titulo').placeholder = esTablero
       ? 'ej: música, arte, videojuegos...'
@@ -1898,7 +1904,7 @@
     $('btn-publicar').textContent = esTablero
       ? 'crear tablero'
       : esBitacora
-        ? 'publicar bitácora'
+        ? 'publicar blog'
         : 'publicar post';
     $('crear-contador').textContent = $('contenido').value.length + ' / ' + $('contenido').maxLength;
     $('titulo').setCustomValidity('');
@@ -2484,7 +2490,13 @@
     $('tab-tipo-bitacora').addEventListener('click', function () { cambiarModoCreacion('bitacora'); });
   }
   if ($('tab-tipo-tablero')) {
-    $('tab-tipo-tablero').addEventListener('click', function () { cambiarModoCreacion('tablero'); });
+    $('tab-tipo-tablero').addEventListener('click', function () {
+      if (!estado.cuenta) {
+        mostrarAviso($('crear'), 'necesitas iniciar sesión con una cuenta verificada para crear tableros.', true);
+        return;
+      }
+      cambiarModoCreacion('tablero');
+    });
   }
   if ($('contenido')) {
     $('contenido').addEventListener('input', function () {
@@ -2561,105 +2573,16 @@
       limpiarFiltros();
 
       if (tipo === 'tablero') {
-        datos.tableros.unshift(data);
-        cambiarModoCreacion('post');
-        ir('tablero-' + data.no);
-      } else if (tipo === 'bitacora') {
-        datos.posts.unshift(data);
-        cambiarModoCreacion('post');
-        ir('hilo-' + data.no);
-      } else {
-        datos.posts.unshift(data);
-        if (data.tablero && ruta().tablero !== data.tablero) {
-          ir('tablero-' + data.tablero);
-        } else {
-          render();
-        }
+      if (!estado.cuenta) {
+        mostrarAviso($('crear'), 'necesitas iniciar sesión con una cuenta verificada para crear tableros.', true);
+        return;
       }
-    } catch (err) {
-      mostrarAviso($('crear'), 'error de red al publicar.', true);
-    } finally {
-      btnSubmit.disabled = false;
-      btnSubmit.textContent = tipo === 'tablero'
-        ? 'crear tablero'
-        : tipo === 'bitacora'
-          ? 'publicar bitácora'
-          : 'publicar post';
+      if (existeTablero(titulo)) {
+        f.elements.titulo.setCustomValidity('ya existe un tablero con ese nombre');
+        f.elements.titulo.reportValidity();
+        return;
+      }
     }
-  });
-
-  // Agregar nueva entrega a una bitácora (solo el creador)
-  if ($('form-continuar-bitacora')) {
-    $('form-continuar-bitacora').addEventListener('submit', async function (e) {
-      e.preventDefault();
-      var r = ruta();
-      if (r.vista !== 'hilo' || r.post.tipo !== 'bitacora') return;
-
-      var contenido = $('b-contenido').value.trim();
-      var archivo = $('b-imagen').files[0];
-      if (!contenido && !archivo) {
-        mostrarAviso($('continuar-bitacora'), 'escribe texto o adjunta una imagen.', true);
-        return;
-      }
-      if (archivo && archivo.size > MAX_IMAGEN_BYTES) {
-        mostrarAviso($('continuar-bitacora'), 'la imagen pesa demasiado (máximo 2 mb).', true);
-        return;
-      }
-
-      var btn = $('btn-continuar-bitacora');
-      btn.disabled = true;
-      btn.textContent = 'publicando...';
-
-      try {
-        var fd = new FormData();
-        fd.append('contenido', contenido);
-        if (archivo) fd.append('imagen', archivo);
-
-        var res = await fetch('/api/bitacoras/' + r.post.no + '/entregas', {
-          method: 'POST',
-          headers: headersAuth(),
-          body: fd
-        });
-        var data = await res.json();
-        if (!res.ok) {
-          mostrarAviso($('continuar-bitacora'), data.error || 'no se pudo publicar la continuación.', true);
-          return;
-        }
-
-        var p = buscarPost(r.post.no);
-        if (p) {
-          if (!p.entregas) p.entregas = [];
-          p.entregas.push(data);
-          p.bump = data.fecha;
-        }
-        $('form-continuar-bitacora').reset();
-        $('b-contador').textContent = '0 / 5000';
-        limpiarPreviewArchivo('b');
-        render();
-
-        setTimeout(function () {
-          var nodo = $('ent-' + data.no);
-          if (nodo) nodo.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        }, 60);
-      } catch (err) {
-        mostrarAviso($('continuar-bitacora'), 'error de red al publicar la continuación.', true);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'publicar continuación';
-      }
-    });
-  }
-
-  // Responder a un hilo
-  $('form-responder').addEventListener('submit', async function (e) {
-    e.preventDefault();
-    var f = e.target;
-    var r = ruta();
-    if (r.vista !== 'hilo') return;
-    var comentario = f.elements.comentario.value.trim();
-    if (!comentario) return;
-    var nombre = f.elements.nombre.value.trim() || 'anónimo';
-    var archivo = f.elements.imagen.files[0];
 
     if (archivo && archivo.size > MAX_IMAGEN_BYTES) {
       mostrarAviso($('responder'), 'la imagen pesa demasiado (máximo 2 mb).', true);
@@ -2707,16 +2630,16 @@
       mostrarAviso($('responder'), 'error de red al responder.', true);
     } finally {
       btnSubmit.disabled = false;
-      btnSubmit.textContent = 'enviar respuesta';
+      btnSubmit.textContent = tipo === 'tablero'
+        ? 'crear tablero'
+        : tipo === 'bitacora'
+          ? 'publicar blog'
+          : 'publicar post';
     }
   });
 
-  $('cancelar-respuesta').addEventListener('click', function (e) {
-    e.preventDefault();
-    estado.respondiendoA = null;
-    actualizarIndicador();
-  });
-
+  // Agregar nueva entrega a un blog (solo el creador)
+  if ($('form-continuar-bitacora')) {
   $('titulo').addEventListener('input', function () {
     $('titulo').setCustomValidity('');
   });
