@@ -382,7 +382,7 @@
       var p = buscarPost(postNo);
       if (p) p.permite_comentarios = permitir;
       render();
-      renderAviso(
+      mostrarAviso(
         $('centro'),
         permitir ? 'comentarios habilitados en este blog.' : 'comentarios deshabilitados en este blog.',
         false
@@ -2573,16 +2573,34 @@
       limpiarFiltros();
 
       if (tipo === 'tablero') {
-      if (!estado.cuenta) {
-        mostrarAviso($('crear'), 'necesitas iniciar sesión con una cuenta verificada para crear tableros.', true);
-        return;
+        datos.tableros.unshift(data);
+        ir('tablero-' + data.no);
+      } else {
+        datos.posts.unshift(data);
+        render();
       }
-      if (existeTablero(titulo)) {
-        f.elements.titulo.setCustomValidity('ya existe un tablero con ese nombre');
-        f.elements.titulo.reportValidity();
-        return;
-      }
+    } catch (err) {
+      mostrarAviso($('crear'), 'error de red al publicar.', true);
+    } finally {
+      btnSubmit.disabled = false;
+      btnSubmit.textContent = tipo === 'tablero'
+        ? 'crear tablero'
+        : tipo === 'bitacora'
+          ? 'publicar blog'
+          : 'publicar post';
     }
+  });
+
+  // Responder a un hilo
+  $('form-responder').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    var f = e.target;
+    var r = ruta();
+    if (r.vista !== 'hilo') return;
+    var comentario = f.elements.comentario.value.trim();
+    if (!comentario) return;
+    var nombre = f.elements.nombre.value.trim() || 'anónimo';
+    var archivo = f.elements.imagen.files[0];
 
     if (archivo && archivo.size > MAX_IMAGEN_BYTES) {
       mostrarAviso($('responder'), 'la imagen pesa demasiado (máximo 2 mb).', true);
@@ -2630,16 +2648,73 @@
       mostrarAviso($('responder'), 'error de red al responder.', true);
     } finally {
       btnSubmit.disabled = false;
-      btnSubmit.textContent = tipo === 'tablero'
-        ? 'crear tablero'
-        : tipo === 'bitacora'
-          ? 'publicar blog'
-          : 'publicar post';
+      btnSubmit.textContent = 'enviar respuesta';
     }
   });
 
   // Agregar nueva entrega a un blog (solo el creador)
   if ($('form-continuar-bitacora')) {
+    $('form-continuar-bitacora').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var r = ruta();
+      if (r.vista !== 'hilo' || r.post.tipo !== 'bitacora') return;
+
+      var contenido = $('b-contenido').value.trim();
+      var archivo = $('b-imagen').files[0];
+      if (!contenido && !archivo) {
+        mostrarAviso($('continuar-bitacora'), 'escribe texto o adjunta una imagen para continuar el blog.', true);
+        return;
+      }
+      if (archivo && archivo.size > MAX_IMAGEN_BYTES) {
+        mostrarAviso($('continuar-bitacora'), 'la imagen pesa demasiado (máximo 2 mb).', true);
+        return;
+      }
+
+      var btn = $('btn-continuar-bitacora');
+      btn.disabled = true;
+      btn.textContent = 'publicando...';
+
+      try {
+        var fd = new FormData();
+        fd.append('contenido', contenido);
+        if (archivo) fd.append('imagen', archivo);
+
+        var res = await fetch('/api/bitacoras/' + r.post.no + '/entregas', {
+          method: 'POST',
+          headers: headersAuth(),
+          body: fd
+        });
+        var data = await res.json();
+        if (!res.ok) {
+          mostrarAviso($('continuar-bitacora'), data.error || 'no se pudo publicar la continuación.', true);
+          return;
+        }
+
+        var p = buscarPost(r.post.no);
+        if (p) {
+          if (!p.entregas) p.entregas = [];
+          p.entregas.push(data);
+          p.bump = data.fecha;
+        }
+        $('form-continuar-bitacora').reset();
+        $('b-contador').textContent = '0 / 5000';
+        limpiarPreviewArchivo('b');
+        render();
+      } catch (err) {
+        mostrarAviso($('continuar-bitacora'), 'error de red al continuar el blog.', true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'publicar continuación';
+      }
+    });
+  }
+
+  $('cancelar-respuesta').addEventListener('click', function (e) {
+    e.preventDefault();
+    estado.respondiendoA = null;
+    actualizarIndicador();
+  });
+
   $('titulo').addEventListener('input', function () {
     $('titulo').setCustomValidity('');
   });
