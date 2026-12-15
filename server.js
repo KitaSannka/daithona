@@ -1123,6 +1123,88 @@ app.get('/api/datos', async (req, res) => {
       });
 
     res.json({ tableros: tablerosSeguros, posts: postsCompletos });
+  } catch (err) {
+    console.error('Error al obtener datos:', err);
+    res.status(500).json({ error: 'No se pudieron cargar los datos del foro.' });
+  }
+});
+
+// Crear tablero
+app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (req, res) => {
+  try {
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token de usuario inválido.' });
+
+    const titulo = (req.body.titulo || '').trim().replace(/\s+/g, ' ').slice(0, 60);
+    const descripcion = (req.body.contenido || '').trim().slice(0, 2000);
+    const nombre = actor.esCuenta
+      ? actor.username
+      : ((req.body.nombre || '').trim().slice(0, 30) || 'anónimo');
+
+    if (!titulo || !descripcion) {
+      return res.status(400).json({ error: 'El nombre y la descripción del tablero son obligatorios.' });
+    }
+
+    const duplicado = await pool.query('SELECT no FROM tableros WHERE LOWER(titulo) = LOWER($1)', [titulo]);
+    if (duplicado.rows.length > 0) {
+      return res.status(409).json({ error: 'Ya existe un tablero con ese nombre.' });
+    }
+
+    const imgCheck = archivoADataUrlSegura(req.file);
+    if (imgCheck.error) return res.status(400).json({ error: imgCheck.error });
+
+    const no = await obtenerSiguienteNo();
+    const fecha = new Date().toISOString();
+
+    await pool.query(
+      'INSERT INTO tableros (no, titulo, descripcion, nombre, autor_id, autor_token, autor_username, thumb, fecha) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+      [no, titulo, descripcion, nombre, actor.userId, actor.authToken, actor.username, imgCheck.dataUrl, fecha]
+    );
+
+    res.status(201).json({
+      no,
+      titulo,
+      descripcion,
+      nombre,
+      autor_username: actor.username,
+      autor_avatar: actor.avatar,
+      es_mio: true,
+      es_amigo: false,
+      permite_mp: false,
+      thumb: imgCheck.dataUrl,
+      fecha
+    });
+  } catch (err) {
+    console.error('Error al crear tablero:', err);
+    res.status(500).json({ error: 'No se pudo crear el tablero.' });
+  }
+});
+
+// Borrar tablero
+app.delete('/api/tableros/:no', async (req, res) => {
+  try {
+    const no = parseInt(req.params.no, 10);
+    if (!no) return res.status(400).json({ error: 'Número de tablero inválido.' });
+
+    const actor = await resolverActor(req);
+    const tabRes = await pool.query('SELECT autor_token, autor_id FROM tableros WHERE no = $1', [no]);
+    const tab = tabRes.rows[0];
+    if (!tab) return res.status(404).json({ error: 'El tablero no existe.' });
+
+    const esAutor = actor && (tab.autor_token === actor.authToken || tab.autor_id === actor.userId);
+    const esAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
+    if (!esAutor && !esAdmin) {
+      return res.status(403).json({ error: 'No tienes permiso para borrar este tablero.' });
+    }
+
+    await pool.query('DELETE FROM tableros WHERE no = $1', [no]);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Error al borrar tablero:', err);
+    res.status(500).json({ error: 'Error al borrar el tablero.' });
+  }
+});
+
 // Crear publicación o bitácora
 app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req, res) => {
   try {
