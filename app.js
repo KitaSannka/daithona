@@ -1,8 +1,8 @@
 /* =====================================================
-   DAITHONA - app.js (v2.2 Completo)
+   DAITHONA - app.js (v2.3 Completo)
    Cuentas permanentes opcionales, modo invitado, perfiles
    públicos con banner/avatar/posteos, privacidad,
-   moderación y chats privados sin bloqueos.
+   moderación vinculada a cuenta admin y chats privados.
    ===================================================== */
 (function () {
   'use strict';
@@ -28,7 +28,6 @@
 
   var USER_TOKEN = obtenerTokenUsuario();
   var sessionToken = localStorage.getItem('daithona_session_token') || '';
-  var adminKey = sessionStorage.getItem('daithona_admin_key') || '';
 
   var hoy = new Date();
   var estado = {
@@ -68,10 +67,13 @@
   var refrescandoChat = false;
   var enviandoMP = false;
 
+  function soyAdmin() {
+    return Boolean(estado.cuenta && estado.cuenta.esAdmin);
+  }
+
   function headersAuth(extra) {
     var h = Object.assign({ 'x-user-token': USER_TOKEN }, extra || {});
     if (sessionToken) h['x-session-token'] = sessionToken;
-    if (adminKey) h['x-admin-key'] = adminKey;
     return h;
   }
 
@@ -224,6 +226,9 @@
         }
       }
 
+      if ($('nav-admin-db')) {
+        $('nav-admin-db').hidden = !soyAdmin();
+      }
       actualizarCamposNombreCuenta();
       renderPanelUsuario(ruta());
       if (ruta().vista === 'chats') {
@@ -425,7 +430,7 @@
       $('nav-chats').className = enChats ? 'activo' : '';
     }
     if ($('nav-admin-db')) {
-      $('nav-admin-db').hidden = !adminKey;
+      $('nav-admin-db').hidden = !soyAdmin();
       $('nav-admin-db').className = enAdminDb ? 'activo' : '';
     }
 
@@ -485,7 +490,7 @@
         }
         var datosU = el('div', { clase: 'sesion-cuenta-textos' }, [
           el('a', { href: '#perfil-' + encodeURIComponent(c.username), clase: 'sesion-username', texto: '@' + c.username }),
-          el('span', { clase: 'sesion-rol-badge', texto: 'cuenta activa' })
+          el('span', { clase: 'sesion-rol-badge', texto: c.esAdmin ? 'cuenta administradora' : 'cuenta activa' })
         ]);
         cab.appendChild(datosU);
         boxCuenta.appendChild(cab);
@@ -498,9 +503,11 @@
           sessionToken = '';
           localStorage.removeItem('daithona_session_token');
           estado.cuenta = null;
+          estado.adminDbData = null;
           estado.editandoPerfil = false;
           cerrarChatMP();
           await cargarDatosDesdeServidor(false);
+          if (ruta().vista === 'admin-db') ir('');
         });
 
         boxCuenta.appendChild(el('div', { clase: 'sesion-cuenta-acciones' }, [btnPerfil, btnSalir]));
@@ -544,32 +551,8 @@
       $('toggle-privacidad').textContent = estado.ocultarMp ? '[ activar ]' : '[ ocultar ]';
     }
 
-    var est = $('estado-admin');
-    if (!est) return;
-    est.innerHTML = '';
-    if (adminKey) {
-      est.appendChild(el('strong', { texto: 'modo admin activo ' }));
-      var verDb = el('a', { href: '#admin-db', texto: '[ base de datos ]' });
-      var salir = el('a', { href: '#', texto: '[ salir ]' });
-      salir.addEventListener('click', function (e) {
-        e.preventDefault();
-        adminKey = '';
-        estado.adminDbData = null;
-        sessionStorage.removeItem('daithona_admin_key');
-        if (ruta().vista === 'admin-db') ir('');
-        else render();
-      });
-      est.appendChild(verDb);
-      est.appendChild(document.createTextNode(' '));
-      est.appendChild(salir);
-    } else {
-      var entrar = el('a', { href: '#', texto: '[ modo admin ]' });
-      entrar.addEventListener('click', function (e) {
-        e.preventDefault();
-        $('form-admin').hidden = false;
-        $('admin-pass').focus();
-      });
-      est.appendChild(entrar);
+    if ($('sesion-admin-zona')) {
+      $('sesion-admin-zona').hidden = !soyAdmin();
     }
   }
 
@@ -1031,7 +1014,7 @@
       });
       acciones.push(btnMp);
     }
-    if (Boolean(adminKey) || Boolean(t.es_mio)) {
+    if (soyAdmin() || Boolean(t.es_mio)) {
       acciones.push(crearBotonBorrar('tablero', t.no));
     }
     cuerpo.appendChild(el('p', { clase: 'post-pie-acciones' }, acciones));
@@ -1121,7 +1104,7 @@
       acciones.push(btnCon);
     }
 
-    if (Boolean(adminKey) || Boolean(p.es_mio)) {
+    if (soyAdmin() || Boolean(p.es_mio)) {
       acciones.push(crearBotonBorrar('post', p.no));
     }
 
@@ -1287,7 +1270,7 @@
       });
       accionesOp.push(btnMpOp);
     }
-    if (Boolean(adminKey) || Boolean(p.es_mio)) {
+    if (soyAdmin() || Boolean(p.es_mio)) {
       accionesOp.push(crearBotonBorrar('post', p.no));
     }
 
@@ -1328,7 +1311,7 @@
         });
         accionesResp.push(btnMpR);
       }
-      if (Boolean(adminKey) || Boolean(x.es_mio)) {
+      if (soyAdmin() || Boolean(x.es_mio)) {
         accionesResp.push(crearBotonBorrar('respuesta', x.no, p.no));
       }
 
@@ -1351,9 +1334,9 @@
     actualizarIndicador();
   }
 
-  /* ---------- Vista de Base de Datos (Solo Administrador) ---------- */
+  /* ---------- Vista de Base de Datos (Solo Cuenta Administradora) ---------- */
   async function cargarBaseDatosAdmin() {
-    if (!adminKey) {
+    if (!soyAdmin()) {
       ir('');
       return;
     }
@@ -1377,7 +1360,7 @@
   }
 
   function renderVistaAdminDB() {
-    if (!adminKey) {
+    if (!soyAdmin()) {
       ir('');
       return;
     }
@@ -1450,6 +1433,7 @@
                 clase: 'admin-usuario-nombre',
                 texto: '@' + u.username
               }),
+              u.es_admin ? el('span', { clase: 'badge-cuenta', texto: ' admin' }) : '',
               el('span', { clase: 'post-meta', texto: ' · db #' + u.id + ' · id público #' + u.user_id })
             ]),
             el('div', {
@@ -1484,33 +1468,35 @@
           acciones.push(verBn);
         }
 
-        var btnDelUser = el('a', { href: '#', clase: 'btn-borrar', texto: '[ eliminar cuenta ]' });
-        btnDelUser.addEventListener('click', async function (e) {
-          e.preventDefault();
-          if (btnDelUser.dataset.confirmado !== '1') {
-            btnDelUser.dataset.confirmado = '1';
-            btnDelUser.textContent = '[ ¿confirmar eliminación de @' + u.username + '? ]';
-            setTimeout(function () {
-              if (btnDelUser.parentNode) {
-                btnDelUser.dataset.confirmado = '';
-                btnDelUser.textContent = '[ eliminar cuenta ]';
-              }
-            }, 4000);
-            return;
-          }
-          var delRes = await fetch('/api/admin/usuarios/' + u.id, {
-            method: 'DELETE',
-            headers: headersAuth()
+        if (!u.es_admin) {
+          var btnDelUser = el('a', { href: '#', clase: 'btn-borrar', texto: '[ eliminar cuenta ]' });
+          btnDelUser.addEventListener('click', async function (e) {
+            e.preventDefault();
+            if (btnDelUser.dataset.confirmado !== '1') {
+              btnDelUser.dataset.confirmado = '1';
+              btnDelUser.textContent = '[ ¿confirmar eliminación de @' + u.username + '? ]';
+              setTimeout(function () {
+                if (btnDelUser.parentNode) {
+                  btnDelUser.dataset.confirmado = '';
+                  btnDelUser.textContent = '[ eliminar cuenta ]';
+                }
+              }, 4000);
+              return;
+            }
+            var delRes = await fetch('/api/admin/usuarios/' + u.id, {
+              method: 'DELETE',
+              headers: headersAuth()
+            });
+            if (delRes.ok) {
+              mostrarAviso($('vista-admin-db'), 'cuenta @' + u.username + ' eliminada.', false);
+              cargarBaseDatosAdmin();
+              cargarDatosDesdeServidor(true);
+            } else {
+              mostrarAviso($('vista-admin-db'), 'no se pudo eliminar la cuenta.', true);
+            }
           });
-          if (delRes.ok) {
-            mostrarAviso($('vista-admin-db'), 'cuenta @' + u.username + ' eliminada.', false);
-            cargarBaseDatosAdmin();
-            cargarDatosDesdeServidor(true);
-          } else {
-            mostrarAviso($('vista-admin-db'), 'no se pudo eliminar la cuenta.', true);
-          }
-        });
-        acciones.push(btnDelUser);
+          acciones.push(btnDelUser);
+        }
 
         card.appendChild(el('p', { clase: 'post-pie-acciones' }, acciones));
         cont.appendChild(card);
@@ -1850,6 +1836,7 @@
         sessionToken = data.sessionToken;
         localStorage.setItem('daithona_session_token', sessionToken);
         estado.cuenta = data.cuenta;
+        estado.adminDbData = null;
         $('form-auth').reset();
         cambiarTabAuth('login');
         cerrarChatMP();
@@ -1983,7 +1970,7 @@
     render();
   });
 
-  // Sesión, Privacidad y Modo Admin
+  // Sesión y Privacidad
   if ($('toggle-ver-id')) {
     $('toggle-ver-id').addEventListener('click', function (e) {
       e.preventDefault();
@@ -2014,33 +2001,6 @@
           );
         }
       } catch (err) {}
-    });
-  }
-
-  if ($('form-admin')) {
-    $('cancelar-admin').addEventListener('click', function (e) {
-      e.preventDefault();
-      $('form-admin').hidden = true;
-    });
-
-    $('form-admin').addEventListener('submit', async function (e) {
-      e.preventDefault();
-      var clave = $('admin-pass').value;
-      var res = await fetch('/api/admin/verificar', {
-        method: 'POST',
-        headers: { 'x-admin-key': clave }
-      });
-      var data = await res.json().catch(function () { return {}; });
-      if (res.ok) {
-        adminKey = clave;
-        sessionStorage.setItem('daithona_admin_key', clave);
-        $('form-admin').hidden = true;
-        $('admin-pass').value = '';
-        estado.adminDbData = null;
-        render();
-      } else {
-        mostrarAviso($('panel-usuario'), data.error || 'clave incorrecta.', true);
-      }
     });
   }
 
