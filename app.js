@@ -1679,9 +1679,22 @@
     var cont = $('admin-db-contenido');
     if (!statsBox || !cont) return;
 
+    var controlesTabs = $('vista-admin-db').querySelector('.acceso-tabs');
+    if (controlesTabs && !$('tab-db-auditoria')) {
+      var btnAud = el('button', { type: 'button', id: 'tab-db-auditoria', clase: 'tab-creacion', texto: 'actividad / telemetría' });
+      btnAud.addEventListener('click', function () {
+        estado.adminDbTab = 'auditoria';
+        renderContenidoAdminDB();
+      });
+      controlesTabs.appendChild(btnAud);
+    }
+
     $('tab-db-usuarios').className = 'tab-creacion' + (estado.adminDbTab === 'usuarios' ? ' activo' : '');
     $('tab-db-tableros').className = 'tab-creacion' + (estado.adminDbTab === 'tableros' ? ' activo' : '');
     $('tab-db-posts').className = 'tab-creacion' + (estado.adminDbTab === 'posts' ? ' activo' : '');
+    if ($('tab-db-auditoria')) {
+      $('tab-db-auditoria').className = 'tab-creacion' + (estado.adminDbTab === 'auditoria' ? ' activo' : '');
+    }
 
     if (estado.adminDbCargando || !estado.adminDbData) {
       statsBox.innerHTML = '';
@@ -1693,11 +1706,16 @@
     statsBox.innerHTML = '';
     [
       { n: st.usuarios || 0, l: 'usuarios registrados' },
+      { n: st.moderadores || 0, l: 'moderadores activos' },
+      { n: st.sesiones_activas || 0, l: 'sesiones abiertas' },
+      { n: st.ips_unicas || 0, l: 'ips únicas registradas' },
       { n: st.tableros || 0, l: 'tableros creados' },
-      { n: st.posts || 0, l: 'publicaciones' },
-      { n: st.respuestas || 0, l: 'comentarios' },
+      { n: st.posts || 0, l: 'posts normales' },
+      { n: st.blogs || 0, l: 'blogs (' + (st.entregas_blog || 0) + ' partes extra)' },
+      { n: st.respuestas || 0, l: 'comentarios totales' },
       { n: st.mensajes_privados || 0, l: 'mensajes de chat' },
-      { n: st.solicitudes || 0, l: 'amistades / solicitudes' }
+      { n: st.amistades_activas || 0, l: 'amistades activas' },
+      { n: st.solicitudes_pendientes || 0, l: 'solicitudes pendientes' }
     ].forEach(function (item) {
       statsBox.appendChild(el('div', { clase: 'admin-stat-card' }, [
         el('span', { clase: 'admin-stat-num', texto: String(item.n) }),
@@ -1711,7 +1729,11 @@
     if (estado.adminDbTab === 'usuarios') {
       var usuarios = (estado.adminDbData.usuarios || []).filter(function (u) {
         if (!q) return true;
-        var blob = [u.id, u.username, u.email || '', u.user_id, u.bio || '', u.es_moderador ? 'moderador' : ''].join(' ').toLowerCase();
+        var blob = [
+          u.id, u.username, u.email || '', u.user_id, u.bio || '',
+          u.ultima_ip || '', u.ultimo_user_agent || '',
+          u.es_moderador ? 'moderador' : ''
+        ].join(' ').toLowerCase();
         return blob.indexOf(q) >= 0;
       });
 
@@ -1755,11 +1777,19 @@
 
         var grid = el('div', { clase: 'admin-usuario-grid' }, [
           el('div', { texto: 'registro: ' + formatoFechaCompleta(u.creado_en) }),
+          el('div', { texto: 'última conexión: ' + (u.ultima_conexion ? formatoFechaCompleta(u.ultima_conexion) : formatoFechaCompleta(u.creado_en)) }),
+          el('div', { texto: 'inicios de sesión: ' + (u.total_inicios_sesion || 1) + ' (' + (u.sesiones_activas || 0) + ' activas)' }),
           el('div', { texto: 'privacidad: ' + (u.cuenta_privada ? 'privada' : 'pública') + ' · solicitudes: ' + (u.ocultar_mp ? 'no' : 'sí') }),
-          el('div', { texto: 'actividad: ' + u.total_posts + ' posts · ' + u.total_tableros + ' tableros · ' + u.total_respuestas + ' respuestas' }),
-          el('div', { texto: 'mensajes enviados: ' + u.total_mps })
+          el('div', { texto: 'publicaciones: ' + u.total_posts + ' posts · ' + (u.total_blogs || 0) + ' blogs · ' + u.total_tableros + ' tableros' }),
+          el('div', { texto: 'interacción: ' + u.total_respuestas + ' comentarios · ' + (u.total_amigos || 0) + ' amigos' }),
+          el('div', { texto: 'chats: ' + (u.total_mps_enviados || 0) + ' enviados · ' + (u.total_mps_recibidos || 0) + ' recibidos' }),
+          el('div', { texto: 'última ip: ' + (u.ultima_ip || 'sin registrar') })
         ]);
         card.appendChild(grid);
+
+        if (u.ultimo_user_agent) {
+          card.appendChild(el('p', { clase: 'admin-usuario-bio', texto: 'dispositivo / navegador: ' + u.ultimo_user_agent }));
+        }
 
         if (u.bio) {
           card.appendChild(el('p', { clase: 'admin-usuario-bio', texto: 'bio: ' + u.bio }));
@@ -1853,26 +1883,50 @@
           el('a', { href: '#tablero-' + t.no, texto: '#' + t.no + ' · ' + t.titulo }),
           el('span', {
             clase: 'post-meta',
-            texto: ' · por ' + (t.autor_username ? '@' + t.autor_username : t.nombre) + ' (#' + t.autor_id + ') · ' + formatoFechaCompleta(t.fecha)
+            texto: ' · por ' + (t.autor_username ? '@' + t.autor_username : t.nombre) + ' (#' + t.autor_id + ') · ' + (t.total_posts || 0) + ' posts · ' + formatoFechaCompleta(t.fecha)
           }),
           el('p', { clase: 'contenido', texto: t.descripcion })
+        ]));
+      });
+    } else if (estado.adminDbTab === 'auditoria') {
+      var logs = (estado.adminDbData.auditoria || []).filter(function (a) {
+        if (!q) return true;
+        return [a.actor_id || '', a.actor_username || '', a.accion || '', a.detalle || '', a.ip || '', a.idioma || '', a.user_agent || ''].join(' ').toLowerCase().indexOf(q) >= 0;
+      });
+      if (!logs.length) {
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay registros de actividad con ese filtro.' }));
+        return;
+      }
+      logs.forEach(function (a) {
+        var quien = a.actor_username ? '@' + a.actor_username + ' (#' + (a.actor_id || '?') + ')' : 'invitado #' + (a.actor_id || '?');
+        cont.appendChild(el('div', { clase: 'tablero-resultado' }, [
+          el('strong', { texto: '[' + a.accion + '] ' }),
+          el('span', { texto: quien + ' · ' + formatoFechaCompleta(a.fecha) }),
+          el('p', { clase: 'contenido', texto: a.detalle || '(sin detalle)' }),
+          el('p', {
+            clase: 'post-meta',
+            texto: 'ip: ' + (a.ip || '?') + (a.idioma ? ' · idioma: ' + a.idioma : '') + (a.user_agent ? ' · ' + a.user_agent : '')
+          })
         ]));
       });
     } else {
       var posts = (estado.adminDbData.posts || []).filter(function (p) {
         if (!q) return true;
-        return [p.no, p.titulo, p.nombre, p.autor_username || '', p.autor_id].join(' ').toLowerCase().indexOf(q) >= 0;
+        return [p.no, p.titulo, p.tipo || '', p.nombre, p.autor_username || '', p.autor_id].join(' ').toLowerCase().indexOf(q) >= 0;
       });
       if (!posts.length) {
         cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay posts con ese filtro.' }));
         return;
       }
       posts.forEach(function (p) {
+        var etiquetaTipo = p.tipo === 'bitacora'
+          ? ' [blog · ' + ((p.total_partes || 0) + 1) + ' partes]'
+          : '';
         cont.appendChild(el('div', { clase: 'tablero-resultado' }, [
-          el('a', { href: '#hilo-' + p.no, texto: 'no.' + p.no + ' · ' + p.titulo }),
+          el('a', { href: '#hilo-' + p.no, texto: 'no.' + p.no + ' · ' + p.titulo + etiquetaTipo }),
           el('span', {
             clase: 'post-meta',
-            texto: ' · por ' + (p.autor_username ? '@' + p.autor_username : p.nombre) + ' (#' + p.autor_id + ') · ' + formatoFechaCompleta(p.fecha)
+            texto: ' · por ' + (p.autor_username ? '@' + p.autor_username : p.nombre) + ' (#' + p.autor_id + ') · ' + (p.total_respuestas || 0) + ' respuestas · ' + formatoFechaCompleta(p.fecha)
           })
         ]));
       });
