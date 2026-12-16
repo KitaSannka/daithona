@@ -1,5 +1,5 @@
 /* =====================================================
-DAITHONA - estilos.css (v3.1)
+DAITHONA - estilos.css (v3.2)
 Estética 2chan / Frutiger Aero en tonos celestes
 ===================================================== */
 
@@ -192,7 +192,7 @@ margin-bottom: 12px;
 overflow: hidden;
 }
 
-/* ---------- Encabezados con Onda ---------- */
+/* ---------- Encabezados con Línea Recta ---------- */
 #calendario h2,
 #busqueda h2,
 #menu-lateral h2,
@@ -203,17 +203,14 @@ overflow: hidden;
 .panel-centro-caja > h2,
 #mp-chat-box > h2 {
 background-color: var(--azul-header);
-background-image: radial-gradient(circle at 6px 100%, rgba(238, 248, 255, 0.88) 3px, transparent 3.5px);
-background-size: 12px 6px;
-background-repeat: repeat-x;
-background-position: bottom;
+border-bottom: 1px solid var(--azul-borde);
 color: #ffffff;
 font-size: 11px;
 font-weight: bold;
 letter-spacing: 2.5px;
 text-align: center;
 text-shadow: 0 1px 1px rgba(20, 90, 170, 0.65);
-padding: 4px 6px 7px;
+padding: 5px 6px;
 margin-bottom: 8px;
 }
 
@@ -421,17 +418,14 @@ padding-top: 4px;
 /* ---------- Centro: Formulario de Creación ---------- */
 #crear summary {
 background-color: var(--azul-header);
-background-image: radial-gradient(circle at 6px 100%, rgba(238, 248, 255, 0.88) 3px, transparent 3.5px);
-background-size: 12px 6px;
-background-repeat: repeat-x;
-background-position: bottom;
+border-bottom: 1px solid var(--azul-borde);
 color: #ffffff;
 font-size: 11px;
 font-weight: bold;
 letter-spacing: 2.5px;
 text-align: center;
 text-shadow: 0 1px 1px rgba(20, 90, 170, 0.65);
-padding: 5px 8px 8px;
+padding: 6px 8px;
 cursor: pointer;
 list-style: none;
 }
@@ -1289,15 +1283,6 @@ font-weight: bold;
 display: inline-flex;
 align-items: center;
 gap: 4px;
-}
-
-.mini-avatar-meta {
-width: 16px;
-height: 16px;
-border-radius: 2px;
-object-fit: cover;
-border: 1px solid var(--azul-header);
-background: #ffffff;
 }
 
 /* Vista de Perfil Público */
