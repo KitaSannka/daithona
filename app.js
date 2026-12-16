@@ -1,15 +1,18 @@
 /* =====================================================
-   DAITHONA - app.js (v2.7 Completo)
-   Navegación bajo calendario, buscador de usuarios para
-   agregar amigos, chats, privacidad y roles de
-   administrador y moderador.
+   DAITHONA - app.js (v3.0 Completo)
+   - Navegación limpia (amigos, chats, base de datos)
+   - Sistema de seguidores / seguimiento mutuo (amigos)
+   - Tablones creables por cuentas verificadas (máx. 3/día)
+   - Cambio de nombre con cualquier carácter + PNG sin marco
+   - Recuperación y cambio de contraseña por correo
+   - Buscador con selector: posteos / tablones / usuarios
    ===================================================== */
 (function () {
   'use strict';
 
   var POR_PAGINA = 10;
   var MAX_TABLEROS = 15;
-  var MAX_IMAGEN_BYTES = 2 * 1024 * 1024; // 2 MB
+  var MAX_IMAGEN_BYTES = 5 * 1024 * 1024; // 5 MB para soportar PNG transparentes
   var MAX_MP_CHARS = 500;
   var MESES = [
     'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
@@ -34,6 +37,7 @@
     orden: 'populares',
     fecha: null,
     texto: '',
+    tipoBusqueda: 'posteos', // 'posteos' | 'tablones' | 'usuarios'
     pagina: 1,
     mes: hoy.getMonth(),
     anio: hoy.getFullYear(),
@@ -45,10 +49,12 @@
     cuentaPrivada: false,
     chatActivo: null,
     chatTitulo: '',
-    pendientes: [],
+    amigos: [],
+    seguidoresSolo: [],
+    siguiendoSolo: [],
     contactos: [],
     ultimoMsgGlobalVisto: Number(localStorage.getItem('daithona_last_mp_seen') || 0),
-    usuariosBuscados: null,
+    usuariosBuscados: [],
     buscandoUsuarios: false,
     perfilData: null,
     perfilCargando: false,
@@ -79,6 +85,10 @@
 
   function soyStaff() {
     return soyAdmin() || soyModerador();
+  }
+
+  function esCuentaRegistrada() {
+    return Boolean(estado.cuenta);
   }
 
   function headersAuth(extra) {
@@ -222,8 +232,10 @@
       estado.cuenta = json.cuenta || null;
       estado.ocultarSolicitudes = Boolean(json.ocultarSolicitudes);
       estado.cuentaPrivada = Boolean(json.cuentaPrivada);
-      estado.pendientes = json.pendientes || [];
-      estado.contactos = json.contactos || [];
+      estado.amigos = json.amigos || json.contactos || [];
+      estado.seguidoresSolo = json.seguidoresSolo || [];
+      estado.siguiendoSolo = json.siguiendoSolo || [];
+      estado.contactos = estado.amigos;
 
       if (!estado.cuenta && sessionToken) {
         sessionToken = '';
@@ -241,8 +253,8 @@
         $('nav-admin-db').hidden = !soyAdmin();
       }
       if ($('tab-tipo-tablero')) {
-        $('tab-tipo-tablero').hidden = !soyStaff();
-        if (!soyStaff() && $('input-tipo') && $('input-tipo').value === 'tablero') {
+        $('tab-tipo-tablero').hidden = !esCuentaRegistrada();
+        if (!esCuentaRegistrada() && $('input-tipo') && $('input-tipo').value === 'tablero') {
           cambiarModoCreacion('post');
         }
       }
@@ -250,6 +262,12 @@
       renderPanelUsuario(ruta());
       if (ruta().vista === 'chats') {
         renderPanelMP();
+      } else if (ruta().vista === 'amigos') {
+        renderVistaAmigos();
+      }
+      if ($('nav-amigos')) {
+        var nuevosSeg = estado.seguidoresSolo.length;
+        $('nav-amigos').textContent = nuevosSeg > 0 ? 'amigos (' + nuevosSeg + ')' : 'amigos';
       }
     } catch (e) {}
   }
@@ -279,16 +297,17 @@
     if (h === 'admin-db') {
       return { vista: 'admin-db', tablero: null };
     }
-    if ((m = /^perfil-(.+)$/.exec(h))) {
-      var uname = m[1];
-      try { uname = decodeURIComponent(m[1]); } catch (e) {}
-      return { vista: 'perfil', username: uname, tablero: null };
+    if (h.indexOf('perfil-') === 0) {
+      var rawUname = h.slice(7);
+      var uname = rawUname;
+      try { uname = decodeURIComponent(rawUname); } catch (e) {}
+      if (uname) return { vista: 'perfil', username: uname, tablero: null };
     }
     if ((m = /^hilo-(\d+)$/.exec(h))) {
       var p = buscarPost(+m[1]);
       if (p) return { vista: 'hilo', post: p, tablero: p.tablero };
     }
-    if ((m = /^tablero-(\d+)$/.exec(h))) {
+    if ((m = /^(?:tablero|tablon)-(\d+)$/.exec(h))) {
       var t = buscarTablero(+m[1]);
       if (t) return { vista: 'tablero', tableroObj: t, tablero: t.no };
     }
@@ -302,7 +321,7 @@
 
   function volverAlListado() {
     var r = ruta();
-    if (r.vista === 'hilo') ir(r.tablero ? 'tablero-' + r.tablero : '');
+    if (r.vista === 'hilo') ir(r.tablero ? 'tablon-' + r.tablero : '');
     else if (r.vista === 'chats' || r.vista === 'amigos' || r.vista === 'perfil' || r.vista === 'acceso' || r.vista === 'admin-db') ir('');
     else render();
   }
@@ -311,11 +330,12 @@
     estado.fecha = null;
     estado.texto = '';
     estado.pagina = 1;
+    estado.usuariosBuscados = [];
     if ($('q')) $('q').value = '';
     if ($('btn-limpiar-q')) $('btn-limpiar-q').hidden = true;
   }
 
-  /* ---------- Acciones de Borrado y Solicitudes de Amistad ---------- */
+  /* ---------- Acciones de Borrado y Seguimiento ---------- */
   async function borrarItem(tipo, no, postPadreNo) {
     try {
       var url = tipo === 'tablero' ? '/api/tableros/' + no :
@@ -389,29 +409,73 @@
     }
   }
 
-  async function enviarSolicitudAmistad(tipo, no, username) {
+  async function seguirUsuario(opts) {
     var miNombre = estado.cuenta
       ? '@' + estado.cuenta.username
       : (($('nombre') && $('nombre').value.trim()) ||
          ($('r-nombre') && $('r-nombre').value.trim()) || 'anónimo');
     try {
-      var payload = tipo === 'perfil'
-        ? { tipo: 'perfil', username: username, miNombre: miNombre }
-        : { tipo: tipo, no: no, miNombre: miNombre };
-      var res = await fetch('/api/mp/solicitar', {
+      var payload = Object.assign({ miNombre: miNombre }, opts || {});
+      var res = await fetch('/api/seguimientos/seguir', {
         method: 'POST',
         headers: headersAuth({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
       });
       var data = await res.json();
       mostrarAviso($('centro'), data.mensaje || data.error, !res.ok);
-      cargarBandejaMP();
-      if (ruta().vista === 'amigos') {
-        buscarUsuariosEnServidor($('input-buscar-usuario') ? $('input-buscar-usuario').value : '');
+      await cargarBandejaMP();
+      await cargarDatosDesdeServidor(true);
+      if (ruta().vista === 'perfil') {
+        perfilActualUsuario = '';
+        renderVistaPerfil(ruta().username);
+      } else if (estado.tipoBusqueda === 'usuarios' && estado.texto) {
+        buscarUsuariosEnServidor(estado.texto);
       }
     } catch (e) {
-      mostrarAviso($('centro'), 'error al enviar solicitud de amistad.', true);
+      mostrarAviso($('centro'), 'error al seguir al usuario.', true);
     }
+  }
+
+  async function dejarDeSeguirUsuario(otroId) {
+    try {
+      var res = await fetch('/api/seguimientos/' + otroId, {
+        method: 'DELETE',
+        headers: headersAuth()
+      });
+      var data = await res.json();
+      mostrarAviso($('centro'), data.mensaje || data.error, !res.ok);
+      if (estado.chatActivo === otroId) cerrarChatMP();
+      await cargarBandejaMP();
+      await cargarDatosDesdeServidor(true);
+      if (ruta().vista === 'perfil') {
+        perfilActualUsuario = '';
+        renderVistaPerfil(ruta().username);
+      } else if (estado.tipoBusqueda === 'usuarios' && estado.texto) {
+        buscarUsuariosEnServidor(estado.texto);
+      }
+    } catch (e) {
+      mostrarAviso($('centro'), 'error al dejar de seguir.', true);
+    }
+  }
+
+  function crearBotonSeguirEnItem(item, tipoItem, noItem) {
+    if (item.es_mio) return null;
+    if (item.estado_relacion === 'amigo') {
+      return el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ amigos ]' });
+    }
+    if (item.estado_relacion === 'siguiendo') {
+      return el('span', { clase: 'post-meta', texto: '[ siguiendo ]' });
+    }
+    if (item.puede_seguir) {
+      var textoBtn = item.estado_relacion === 'te_sigue' ? '[ + seguir de vuelta ]' : '[ + seguir ]';
+      var btn = el('a', { href: '#', clase: 'btn-conectar', texto: textoBtn });
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        seguirUsuario({ tipo: tipoItem, no: noItem });
+      });
+      return btn;
+    }
+    return null;
   }
 
   function crearBotonBorrar(tipoItem, no, postPadreNo) {
@@ -471,13 +535,12 @@
     var enHilo = r.vista === 'hilo';
     var enListado = !enChats && !enAmigos && !enPerfil && !enAcceso && !enAdminDb && !enHilo;
 
-    if ($('nav-foro')) $('nav-foro').className = enListado ? 'activo' : '';
     if ($('nav-chats')) {
-      var pend = estado.pendientes.length;
-      $('nav-chats').textContent = pend > 0 ? 'chats (' + pend + ')' : 'chats';
       $('nav-chats').className = enChats ? 'activo' : '';
     }
     if ($('nav-amigos')) {
+      var nuevosSeg = estado.seguidoresSolo.length;
+      $('nav-amigos').textContent = nuevosSeg > 0 ? 'amigos (' + nuevosSeg + ')' : 'amigos';
       $('nav-amigos').className = enAmigos ? 'activo' : '';
     }
     if ($('nav-admin-db')) {
@@ -485,11 +548,11 @@
       $('nav-admin-db').className = enAdminDb ? 'activo' : '';
     }
     if ($('tab-tipo-tablero')) {
-      $('tab-tipo-tablero').hidden = !soyStaff();
+      $('tab-tipo-tablero').hidden = !esCuentaRegistrada();
     }
 
+    actualizarTabsBusqueda();
     renderTableros(r);
-    actualizarSelectorTableros(r);
     renderCalendario(r);
     renderInfoTablero(r);
     renderPanelUsuario(r);
@@ -533,6 +596,29 @@
     }
   }
 
+  function actualizarTabsBusqueda() {
+    var t = estado.tipoBusqueda;
+    if ($('busq-tipo-posteos')) {
+      $('busq-tipo-posteos').className = 'tab-busqueda' + (t === 'posteos' ? ' activo' : '');
+      $('busq-tipo-posteos').setAttribute('aria-selected', String(t === 'posteos'));
+    }
+    if ($('busq-tipo-tablones')) {
+      $('busq-tipo-tablones').className = 'tab-busqueda' + (t === 'tablones' ? ' activo' : '');
+      $('busq-tipo-tablones').setAttribute('aria-selected', String(t === 'tablones'));
+    }
+    if ($('busq-tipo-usuarios')) {
+      $('busq-tipo-usuarios').className = 'tab-busqueda' + (t === 'usuarios' ? ' activo' : '');
+      $('busq-tipo-usuarios').setAttribute('aria-selected', String(t === 'usuarios'));
+    }
+    if ($('q')) {
+      $('q').placeholder = t === 'usuarios'
+        ? 'buscar @usuario o bio...'
+        : t === 'tablones'
+          ? 'nombre o tema del tablón...'
+          : 'título, texto o autor...';
+    }
+  }
+
   function renderPanelUsuario(r) {
     r = r || ruta();
 
@@ -543,7 +629,11 @@
         var c = estado.cuenta;
         var cab = el('div', { clase: 'sesion-cuenta-info' });
         if (c.avatar) {
-          cab.appendChild(el('img', { src: c.avatar, alt: c.username, clase: 'sesion-avatar' }));
+          cab.appendChild(el('img', {
+            src: c.avatar,
+            alt: c.username,
+            clase: 'sesion-avatar' + (c.sinMarcoAvatar ? ' sin-marco' : '')
+          }));
         } else {
           cab.appendChild(el('span', { clase: 'sesion-avatar-fallback', texto: c.username.slice(0, 1).toUpperCase() }));
         }
@@ -551,7 +641,7 @@
           ? 'cuenta administradora'
           : c.esModerador
             ? 'cuenta moderadora'
-            : 'cuenta activa';
+            : 'cuenta verificada';
         var datosU = el('div', { clase: 'sesion-cuenta-textos' }, [
           el('a', { href: '#perfil-' + encodeURIComponent(c.username), clase: 'sesion-username', texto: '@' + c.username }),
           el('span', { clase: 'sesion-rol-badge', texto: rolTexto })
@@ -596,8 +686,8 @@
 
     if ($('estado-solicitudes-texto') && $('toggle-solicitudes')) {
       $('estado-solicitudes-texto').textContent = estado.ocultarSolicitudes
-        ? 'solicitudes amistad: no'
-        : 'solicitudes amistad: sí';
+        ? 'permitir seguidores: no'
+        : 'permitir seguidores: sí';
       $('toggle-solicitudes').textContent = estado.ocultarSolicitudes ? '[ permitir ]' : '[ bloquear ]';
     }
 
@@ -616,10 +706,12 @@
     }
   }
 
-  /* ---------- Buscador de Usuarios para Agregar Amigos (#amigos) ---------- */
+  /* ---------- Búsqueda de Usuarios en Servidor (para el buscador izquierdo) ---------- */
   async function buscarUsuariosEnServidor(query) {
     estado.buscandoUsuarios = true;
-    renderListaUsuariosEncontrados();
+    if (ruta().vista === 'inicio' || ruta().vista === 'tablero') {
+      renderFeed(ruta());
+    }
     try {
       var res = await fetch('/api/usuarios/buscar?q=' + encodeURIComponent(query || ''), {
         headers: headersAuth()
@@ -630,83 +722,205 @@
       estado.usuariosBuscados = [];
     } finally {
       estado.buscandoUsuarios = false;
-      if (ruta().vista === 'amigos') renderListaUsuariosEncontrados();
+      if (ruta().vista === 'inicio' || ruta().vista === 'tablero') {
+        renderFeed(ruta());
+      }
     }
   }
 
-  function renderVistaAmigos() {
-    if (estado.usuariosBuscados === null && !estado.buscandoUsuarios) {
-      buscarUsuariosEnServidor('');
-      return;
-    }
-    renderListaUsuariosEncontrados();
-  }
-
-  function renderListaUsuariosEncontrados() {
-    var cont = $('lista-resultados-usuarios');
-    if (!cont) return;
-    cont.innerHTML = '';
-
-    if (estado.buscandoUsuarios) {
-      cont.appendChild(el('p', { clase: 'vacio', texto: 'buscando usuarios...' }));
-      return;
-    }
-
-    var lista = estado.usuariosBuscados || [];
-    if (!lista.length) {
-      cont.appendChild(el('p', { clase: 'vacio', texto: 'no se encontraron usuarios con ese nombre.' }));
-      return;
-    }
-
-    lista.forEach(function (u) {
-      var av = u.avatar
-        ? el('img', { src: u.avatar, alt: u.username, clase: 'sesion-avatar' })
-        : el('span', { clase: 'sesion-avatar-fallback', texto: u.username.slice(0, 1).toUpperCase() });
-
-      var nombreLinea = [
-        el('a', {
-          href: '#perfil-' + encodeURIComponent(u.username),
-          clase: 'sesion-username',
-          texto: '@' + u.username
+  function renderTarjetaUsuarioBuscado(u) {
+    var av = u.avatar
+      ? el('img', {
+          src: u.avatar,
+          alt: u.username,
+          clase: 'sesion-avatar' + (u.sin_marco_avatar ? ' sin-marco' : '')
         })
-      ];
-      if (u.es_admin) {
-        nombreLinea.push(el('span', { clase: 'badge-cuenta', texto: 'admin' }));
-      } else if (u.es_moderador) {
-        nombreLinea.push(el('span', { clase: 'badge-cuenta', texto: 'moderador' }));
-      }
-      if (u.cuenta_privada) {
-        nombreLinea.push(el('span', { clase: 'post-meta', texto: ' · cuenta privada' }));
-      }
+      : el('span', { clase: 'sesion-avatar-fallback', texto: u.username.slice(0, 1).toUpperCase() });
 
-      var info = el('div', { clase: 'usuario-card-info' }, [
-        el('div', {}, nombreLinea),
-        u.bio ? el('p', { clase: 'usuario-card-bio', texto: u.bio }) : null
-      ]);
+    var nombreLinea = [
+      el('a', {
+        href: '#perfil-' + encodeURIComponent(u.username),
+        clase: 'sesion-username',
+        texto: '@' + u.username
+      })
+    ];
+    if (u.es_admin) {
+      nombreLinea.push(el('span', { clase: 'badge-cuenta', texto: 'admin' }));
+    } else if (u.es_moderador) {
+      nombreLinea.push(el('span', { clase: 'badge-cuenta', texto: 'moderador' }));
+    }
+    if (u.cuenta_privada) {
+      nombreLinea.push(el('span', { clase: 'post-meta', texto: ' · cuenta privada' }));
+    }
 
-      var accionEl;
-      if (u.estado_relacion === 'amigo') {
-        accionEl = el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ ya son amigos · ir al chat ]' });
-      } else if (u.estado_relacion === 'pendiente_enviada') {
-        accionEl = el('span', { clase: 'post-meta', texto: '[ solicitud enviada ]' });
-      } else if (u.estado_relacion === 'pendiente_recibida') {
-        accionEl = el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ te envió solicitud · ver ]' });
-      } else if (u.puede_agregar) {
-        var btnAdd = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
-        btnAdd.addEventListener('click', function (e) {
+    var info = el('div', { clase: 'usuario-card-info' }, [
+      el('div', {}, nombreLinea),
+      u.bio ? el('p', { clase: 'usuario-card-bio', texto: u.bio }) : null
+    ]);
+
+    var accionEl;
+    if (u.estado_relacion === 'amigo') {
+      var btnChat = el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ amigos · chat ]' });
+      var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: '[ dejar de seguir ]' });
+      btnUnf.addEventListener('click', function (e) {
+        e.preventDefault();
+        dejarDeSeguirUsuario(u.user_id);
+      });
+      accionEl = el('div', { clase: 'post-pie-acciones' }, [btnChat, btnUnf]);
+    } else if (u.estado_relacion === 'siguiendo') {
+      var btnUnf2 = el('a', { href: '#', clase: 'btn-borrar', texto: '[ siguiendo · dejar de seguir ]' });
+      btnUnf2.addEventListener('click', function (e) {
+        e.preventDefault();
+        dejarDeSeguirUsuario(u.user_id);
+      });
+      accionEl = btnUnf2;
+    } else if (u.estado_relacion === 'te_sigue') {
+      var btnBack = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + seguir de vuelta ]' });
+      btnBack.addEventListener('click', function (e) {
+        e.preventDefault();
+        seguirUsuario({ tipo: 'perfil', username: u.username, userId: u.user_id });
+      });
+      accionEl = btnBack;
+    } else if (u.puede_seguir) {
+      var btnFollow = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + seguir ]' });
+      btnFollow.addEventListener('click', function (e) {
+        e.preventDefault();
+        seguirUsuario({ tipo: 'perfil', username: u.username, userId: u.user_id });
+      });
+      accionEl = btnFollow;
+    } else {
+      accionEl = el('span', { clase: 'post-meta', texto: 'no admite seguidores' });
+    }
+
+    return el('div', { clase: 'usuario-card-item' }, [
+      el('div', { clase: 'usuario-card-izq' }, [av, info]),
+      accionEl
+    ]);
+  }
+
+  /* ---------- Vista de Amigos y Seguimientos (#amigos) ---------- */
+  function renderVistaAmigos() {
+    var amigosDiv = $('lista-mis-amigos');
+    var segVueltaBox = $('caja-seguidores-pendientes');
+    var segVueltaDiv = $('lista-seguidores-vuelta');
+    var siguiendoBox = $('caja-siguiendo');
+    var siguiendoDiv = $('lista-siguiendo');
+    if (!amigosDiv) return;
+
+    amigosDiv.innerHTML = '';
+    if (!estado.amigos.length) {
+      amigosDiv.appendChild(el('p', {
+        clase: 'vacio',
+        texto: 'todavía no tienes amigos mutuos. sigue a alguien desde sus publicaciones o el buscador; cuando te siga de vuelta aparecerá aquí.'
+      }));
+    } else {
+      estado.amigos.forEach(function (a) {
+        var av = a.avatar
+          ? el('img', {
+              src: a.avatar,
+              alt: a.etiqueta,
+              clase: 'sesion-avatar' + (a.sin_marco_avatar ? ' sin-marco' : '')
+            })
+          : el('span', { clase: 'sesion-avatar-fallback', texto: (a.username || a.etiqueta).slice(0, 1).toUpperCase() });
+
+        var nombreNodo = a.username
+          ? el('a', { href: '#perfil-' + encodeURIComponent(a.username), clase: 'sesion-username', texto: '@' + a.username })
+          : el('strong', { texto: a.etiqueta });
+
+        var info = el('div', { clase: 'usuario-card-info' }, [
+          el('div', {}, [nombreNodo, el('span', { clase: 'badge-cuenta', texto: ' amigo' })]),
+          a.bio ? el('p', { clase: 'usuario-card-bio', texto: a.bio }) : null
+        ]);
+
+        var btnChat = el('a', { href: '#', clase: 'btn-conectar', texto: '[ abrir chat ]' });
+        btnChat.addEventListener('click', function (e) {
           e.preventDefault();
-          enviarSolicitudAmistad('perfil', null, u.username);
+          ir('chats');
+          setTimeout(function () {
+            abrirChatMP(a.otro_id, a.etiqueta);
+          }, 40);
         });
-        accionEl = btnAdd;
-      } else {
-        accionEl = el('span', { clase: 'post-meta', texto: 'no acepta solicitudes' });
-      }
 
-      cont.appendChild(el('div', { clase: 'usuario-card-item' }, [
-        el('div', { clase: 'usuario-card-izq' }, [av, info]),
-        accionEl
-      ]));
-    });
+        var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: '[ dejar de seguir ]' });
+        btnUnf.addEventListener('click', function (e) {
+          e.preventDefault();
+          dejarDeSeguirUsuario(a.otro_id);
+        });
+
+        amigosDiv.appendChild(el('div', { clase: 'usuario-card-item' }, [
+          el('div', { clase: 'usuario-card-izq' }, [av, info]),
+          el('div', { clase: 'post-pie-acciones' }, [btnChat, btnUnf])
+        ]));
+      });
+    }
+
+    if (segVueltaBox && segVueltaDiv) {
+      segVueltaDiv.innerHTML = '';
+      segVueltaBox.hidden = estado.seguidoresSolo.length === 0;
+      estado.seguidoresSolo.forEach(function (s) {
+        var av = s.avatar
+          ? el('img', {
+              src: s.avatar,
+              alt: s.etiqueta,
+              clase: 'sesion-avatar' + (s.sin_marco_avatar ? ' sin-marco' : '')
+            })
+          : el('span', { clase: 'sesion-avatar-fallback', texto: (s.username || s.etiqueta).slice(0, 1).toUpperCase() });
+
+        var nombreNodo = s.username
+          ? el('a', { href: '#perfil-' + encodeURIComponent(s.username), clase: 'sesion-username', texto: '@' + s.username })
+          : el('strong', { texto: s.etiqueta });
+
+        var info = el('div', { clase: 'usuario-card-info' }, [
+          el('div', {}, [nombreNodo, el('span', { clase: 'post-meta', texto: ' · te sigue' })]),
+          s.bio ? el('p', { clase: 'usuario-card-bio', texto: s.bio }) : null
+        ]);
+
+        var btnSeguirVuelta = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + seguir de vuelta ]' });
+        btnSeguirVuelta.addEventListener('click', function (e) {
+          e.preventDefault();
+          seguirUsuario({ userId: s.otro_id });
+        });
+
+        segVueltaDiv.appendChild(el('div', { clase: 'usuario-card-item' }, [
+          el('div', { clase: 'usuario-card-izq' }, [av, info]),
+          btnSeguirVuelta
+        ]));
+      });
+    }
+
+    if (siguiendoBox && siguiendoDiv) {
+      siguiendoDiv.innerHTML = '';
+      siguiendoBox.hidden = estado.siguiendoSolo.length === 0;
+      estado.siguiendoSolo.forEach(function (s) {
+        var av = s.avatar
+          ? el('img', {
+              src: s.avatar,
+              alt: s.etiqueta,
+              clase: 'sesion-avatar' + (s.sin_marco_avatar ? ' sin-marco' : '')
+            })
+          : el('span', { clase: 'sesion-avatar-fallback', texto: (s.username || s.etiqueta).slice(0, 1).toUpperCase() });
+
+        var nombreNodo = s.username
+          ? el('a', { href: '#perfil-' + encodeURIComponent(s.username), clase: 'sesion-username', texto: '@' + s.username })
+          : el('strong', { texto: s.etiqueta });
+
+        var info = el('div', { clase: 'usuario-card-info' }, [
+          el('div', {}, [nombreNodo, el('span', { clase: 'post-meta', texto: ' · esperando seguimiento de vuelta' })]),
+          s.bio ? el('p', { clase: 'usuario-card-bio', texto: s.bio }) : null
+        ]);
+
+        var btnDejar = el('a', { href: '#', clase: 'btn-borrar', texto: '[ dejar de seguir ]' });
+        btnDejar.addEventListener('click', function (e) {
+          e.preventDefault();
+          dejarDeSeguirUsuario(s.otro_id);
+        });
+
+        siguiendoDiv.appendChild(el('div', { clase: 'usuario-card-item' }, [
+          el('div', { clase: 'usuario-card-izq' }, [av, info]),
+          btnDejar
+        ]));
+      });
+    }
   }
 
   /* ---------- Perfil Público y Edición de Perfil ---------- */
@@ -783,7 +997,7 @@
     $('perfil-fecha-registro').textContent = 'miembro desde ' + formatoFechaCompleta(p.creadoEn);
 
     if (p.contenido_oculto) {
-      bioEl.textContent = 'esta cuenta es privada. agrega a @' + p.username + ' como amigo para ver sus publicaciones.';
+      bioEl.textContent = 'esta cuenta es privada. síguense mutuamente con @' + p.username + ' para ser amigos y ver sus publicaciones.';
     } else {
       bioEl.textContent = p.bio || 'este usuario todavía no escribió una biografía.';
     }
@@ -805,20 +1019,23 @@
     var avatarFb = $('perfil-avatar-fallback');
     if (p.avatar) {
       avatarImg.src = p.avatar;
+      avatarImg.className = p.sin_marco_avatar ? 'sin-marco' : '';
       avatarImg.hidden = false;
       avatarFb.hidden = true;
       avatarImg.onclick = function () { abrirLightbox(p.avatar); };
     } else {
       avatarImg.src = '';
+      avatarImg.className = '';
       avatarImg.hidden = true;
       avatarFb.hidden = false;
       avatarFb.textContent = p.username.slice(0, 1).toUpperCase();
     }
 
     statsEl.innerHTML = '';
+    statsEl.appendChild(el('span', { texto: (p.stats.seguidores || 0) + ' seguidores · ' + (p.stats.siguiendo || 0) + ' siguiendo' }));
     if (!p.contenido_oculto) {
-      statsEl.appendChild(el('span', { texto: p.stats.posts + (p.stats.posts === 1 ? ' post' : ' posts') }));
-      statsEl.appendChild(el('span', { texto: ' · ' + p.stats.tableros + (p.stats.tableros === 1 ? ' tablero' : ' tableros') }));
+      statsEl.appendChild(el('span', { texto: ' · ' + p.stats.posts + (p.stats.posts === 1 ? ' post' : ' posts') }));
+      statsEl.appendChild(el('span', { texto: ' · ' + p.stats.tableros + (p.stats.tableros === 1 ? ' tablón' : ' tablones') }));
       statsEl.appendChild(el('span', { texto: ' · ' + p.stats.respuestas + (p.stats.respuestas === 1 ? ' comentario' : ' comentarios') }));
     }
 
@@ -826,30 +1043,46 @@
     if (p.es_mio) {
       var btnEdit = el('a', {
         href: '#',
-        texto: estado.editandoPerfil ? '[ cerrar editor ]' : '[ editar foto, banner y bio ]'
+        texto: estado.editandoPerfil ? '[ cerrar editor ]' : '[ editar perfil, nombre, foto y contraseña ]'
       });
       btnEdit.addEventListener('click', function (e) {
         e.preventDefault();
         estado.editandoPerfil = !estado.editandoPerfil;
         if (estado.editandoPerfil) {
+          $('edit-username').value = p.username || '';
           $('edit-bio').value = p.bio || '';
           $('edit-avatar').value = '';
           $('edit-banner').value = '';
+          $('edit-sin-marco').checked = Boolean(p.sin_marco_avatar);
           $('edit-quitar-avatar').checked = false;
           $('edit-quitar-banner').checked = false;
         }
         renderVistaPerfil(username);
       });
       accEl.appendChild(btnEdit);
-    } else if (p.es_amigo) {
+    } else if (p.estado_relacion === 'amigo') {
       accEl.appendChild(el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ amigos · abrir chat ]' }));
-    } else if (p.permite_mp) {
-      var btnAmigo = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
-      btnAmigo.addEventListener('click', function (e) {
+      var btnUnfAmigo = el('a', { href: '#', clase: 'btn-borrar', texto: '[ dejar de seguir ]' });
+      btnUnfAmigo.addEventListener('click', function (e) {
         e.preventDefault();
-        enviarSolicitudAmistad('perfil', null, p.username);
+        dejarDeSeguirUsuario(p.user_id);
       });
-      accEl.appendChild(btnAmigo);
+      accEl.appendChild(btnUnfAmigo);
+    } else if (p.estado_relacion === 'siguiendo') {
+      var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: '[ siguiendo · dejar de seguir ]' });
+      btnUnf.addEventListener('click', function (e) {
+        e.preventDefault();
+        dejarDeSeguirUsuario(p.user_id);
+      });
+      accEl.appendChild(btnUnf);
+    } else if (p.puede_seguir) {
+      var lblSeg = p.estado_relacion === 'te_sigue' ? '[ + seguir de vuelta ]' : '[ + seguir ]';
+      var btnSeg = el('a', { href: '#', clase: 'btn-conectar', texto: lblSeg });
+      btnSeg.addEventListener('click', function (e) {
+        e.preventDefault();
+        seguirUsuario({ tipo: 'perfil', username: p.username, userId: p.user_id });
+      });
+      accEl.appendChild(btnSeg);
     }
 
     $('perfil-editor-box').hidden = !(p.es_mio && estado.editandoPerfil);
@@ -859,7 +1092,7 @@
     tabsBox.hidden = tabs.length === 0;
     tabs.forEach(function (t) {
       tabsList.appendChild(el('div', { clase: 'tablero-resultado' }, [
-        el('a', { href: '#tablero-' + t.no, texto: t.titulo }),
+        el('a', { href: '#tablon-' + t.no, texto: t.titulo }),
         el('span', { clase: 'post-meta', texto: ' · ' + formatoHora(t.fecha) }),
         el('p', { clase: 'contenido', texto: t.descripcion })
       ]));
@@ -870,7 +1103,7 @@
       : 'publicaciones de @' + p.username + ' (' + posts.length + ')';
     postsDiv.innerHTML = '';
     if (p.contenido_oculto) {
-      postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'solo los amigos de @' + p.username + ' pueden ver sus publicaciones.' }));
+      postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'solo los amigos mutuos de @' + p.username + ' pueden ver sus publicaciones.' }));
     } else if (!posts.length) {
       postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'aún no tiene publicaciones.' }));
     } else {
@@ -887,7 +1120,7 @@
         if (post.tablero) {
           var tObj = buscarTablero(post.tablero);
           if (tObj) {
-            cab.push(el('a', { href: '#tablero-' + tObj.no, clase: 'badge-tablero', texto: tObj.titulo }));
+            cab.push(el('a', { href: '#tablon-' + tObj.no, clase: 'badge-tablero', texto: tObj.titulo }));
           }
         }
         art.appendChild(el('div', { clase: 'post-info' }, [
@@ -907,11 +1140,10 @@
     }
   }
 
-  /* ---------- Bandeja de Amigos y Chats (#chats) ---------- */
+  /* ---------- Bandeja de Chats (#chats) ---------- */
   function renderPanelMP() {
-    var solDiv = $('mp-solicitudes');
     var conDiv = $('mp-contactos');
-    if (!solDiv || !conDiv) return;
+    if (!conDiv) return;
 
     var maxId = 0;
     estado.contactos.forEach(function (c) {
@@ -922,52 +1154,14 @@
       localStorage.setItem('daithona_last_mp_seen', String(maxId));
     }
 
-    solDiv.innerHTML = '';
-    if (estado.pendientes.length) {
-      solDiv.appendChild(el('p', {
-        clase: 'mp-subtitulo',
-        texto: 'solicitudes de amistad pendientes (' + estado.pendientes.length + '):'
-      }));
-      estado.pendientes.forEach(function (s) {
-        var btnOk = el('a', { href: '#', texto: '[ aceptar ]' });
-        btnOk.addEventListener('click', async function (e) {
-          e.preventDefault();
-          await fetch('/api/mp/solicitudes/' + s.id + '/responder', {
-            method: 'POST',
-            headers: headersAuth({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({ accion: 'aceptar' })
-          });
-          cargarBandejaMP();
-          cargarDatosDesdeServidor(true);
-        });
-
-        var btnNo = el('a', { href: '#', clase: 'btn-borrar', texto: '[ rechazar ]' });
-        btnNo.addEventListener('click', async function (e) {
-          e.preventDefault();
-          await fetch('/api/mp/solicitudes/' + s.id + '/responder', {
-            method: 'POST',
-            headers: headersAuth({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({ accion: 'rechazar' })
-          });
-          cargarBandejaMP();
-        });
-
-        solDiv.appendChild(el('div', { clase: 'mp-item' }, [
-          el('span', { texto: 'de ' + s.de_nombre + ' (' + formatoHora(s.fecha) + ') · ' }),
-          btnOk, ' ', btnNo
-        ]));
-      });
-      solDiv.appendChild(el('hr'));
-    }
-
     conDiv.innerHTML = '';
     if (!estado.contactos.length) {
       conDiv.appendChild(el('p', {
         clase: 'vacio',
-        texto: 'todavía no tienes amigos agregados. entra a agregar amigos o haz clic en [ + agregar amigo ] en cualquier publicación.'
+        texto: 'todavía no tienes amigos mutuos para chatear. sigue a alguien y cuando te siga de vuelta se habilitará su chat aquí.'
       }));
     } else {
-      conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'amigos y chats activos:' }));
+      conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'amigos disponibles para chatear:' }));
       var lista = el('div', { clase: 'mp-lista-chats' });
       estado.contactos.forEach(function (c) {
         var activo = estado.chatActivo === c.otro_id;
@@ -1111,7 +1305,7 @@
     }
   }
 
-  /* ---------- Tableros y Selector de Creación ---------- */
+  /* ---------- Tablones ---------- */
   function renderTableros(r) {
     var ul = $('lista-tableros');
     ul.innerHTML = '';
@@ -1123,7 +1317,7 @@
       return;
     }
     if (!datos.tableros.length) {
-      ul.appendChild(el('li', { clase: 'vacio', texto: 'sin tableros todavía.' }));
+      ul.appendChild(el('li', { clase: 'vacio', texto: 'sin tablones todavía.' }));
       return;
     }
     var lista = datos.tableros.slice();
@@ -1136,7 +1330,7 @@
     }
     lista.slice(0, MAX_TABLEROS).forEach(function (t) {
       var totalPosts = postsDe(t.no).length;
-      var a = el('a', { href: '#tablero-' + t.no, texto: t.titulo });
+      var a = el('a', { href: '#tablon-' + t.no, texto: t.titulo });
       if (r.tablero === t.no) a.className = 'activo';
       var badge = el('span', {
         clase: 'tablero-contador',
@@ -1145,22 +1339,6 @@
       });
       ul.appendChild(el('li', {}, [a, badge]));
     });
-  }
-
-  function actualizarSelectorTableros(r) {
-    var sel = $('select-tablero');
-    if (!sel) return;
-    var valorPrevio = r.tablero ? String(r.tablero) : sel.value;
-    sel.innerHTML = '';
-    sel.appendChild(el('option', { value: '', texto: 'foro libre (general)' }));
-    datos.tableros.forEach(function (t) {
-      sel.appendChild(el('option', { value: String(t.no), texto: t.titulo }));
-    });
-    if (r.tablero) {
-      sel.value = String(r.tablero);
-    } else if (valorPrevio) {
-      sel.value = valorPrevio;
-    }
   }
 
   function renderInfoTablero(r) {
@@ -1180,14 +1358,9 @@
     cuerpo.appendChild(el('p', { clase: 'contenido', texto: t.descripcion }));
 
     var acciones = [el('a', { href: '#', texto: '< ir al foro libre' })];
-    if (t.permite_mp) {
-      var btnAdd = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
-      btnAdd.addEventListener('click', function (e) {
-        e.preventDefault();
-        enviarSolicitudAmistad('tablero', t.no);
-      });
-      acciones.push(btnAdd);
-    }
+    var btnSeg = crearBotonSeguirEnItem(t, 'tablero', t.no);
+    if (btnSeg) acciones.push(btnSeg);
+
     if (soyStaff() || Boolean(t.es_mio)) {
       acciones.push(crearBotonBorrar('tablero', t.no));
     }
@@ -1242,7 +1415,7 @@
     }
   }
 
-  /* ---------- Feed de Publicaciones ---------- */
+  /* ---------- Feed de Publicaciones y Resultados de Búsqueda ---------- */
   function articuloPost(p, enVistaGlobal) {
     var n = p.respuestas.length;
     var esBitacora = p.tipo === 'bitacora';
@@ -1263,7 +1436,7 @@
       var tabObj = buscarTablero(p.tablero);
       if (tabObj) {
         cabeceraTitulo.push(
-          el('a', { href: '#tablero-' + tabObj.no, clase: 'badge-tablero', texto: tabObj.titulo })
+          el('a', { href: '#tablon-' + tabObj.no, clase: 'badge-tablero', texto: tabObj.titulo })
         );
       }
     }
@@ -1288,14 +1461,8 @@
       acciones.push(el('span', { clase: 'post-respuestas', texto: 'solo lectura' }));
     }
 
-    if (p.permite_mp) {
-      var btnCon = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
-      btnCon.addEventListener('click', function (e) {
-        e.preventDefault();
-        enviarSolicitudAmistad('post', p.no);
-      });
-      acciones.push(btnCon);
-    }
+    var btnSeg = crearBotonSeguirEnItem(p, 'post', p.no);
+    if (btnSeg) acciones.push(btnSeg);
 
     if (soyStaff() || Boolean(p.es_mio)) {
       acciones.push(crearBotonBorrar('post', p.no));
@@ -1311,36 +1478,71 @@
     return art;
   }
 
-  function tablerosEncontrados() {
-    if (!estado.texto) return [];
-    return datos.tableros.filter(function (t) {
-      if (estado.fecha && claveDia(t.fecha) !== estado.fecha) return false;
-      return (t.titulo + ' ' + t.descripcion + ' ' + t.nombre).toLowerCase().indexOf(estado.texto) >= 0;
-    });
-  }
-
-  function renderTablerosEncontrados(tabs, hayPosts) {
-    var c = $('resultados-tableros');
-    c.innerHTML = '';
-    if (!tabs.length) return;
-    c.appendChild(el('h3', { clase: 'sub-titulo', texto: 'tableros encontrados' }));
-    tabs.forEach(function (t) {
-      var n = postsDe(t.no).length;
-      var desc = t.descripcion.length > 120 ? t.descripcion.slice(0, 120) + '…' : t.descripcion;
-      c.appendChild(el('div', { clase: 'tablero-resultado' }, [
-        el('a', { href: '#tablero-' + t.no, texto: t.titulo }),
-        el('span', { clase: 'post-respuestas', texto: n + (n === 1 ? ' post' : ' posts') }),
-        el('p', { clase: 'contenido', texto: desc })
-      ]));
-    });
-    if (hayPosts) c.appendChild(el('h3', { clase: 'sub-titulo', texto: 'posts' }));
-    else c.appendChild(el('hr'));
-  }
-
   function renderFeed(r) {
-    $('feed-titulo').textContent = r.vista === 'tablero' ? 'posts del tablero' : 'posts recientes';
     var cont = $('lista-posts');
+    var resTabsDiv = $('resultados-tableros');
     cont.innerHTML = '';
+    resTabsDiv.innerHTML = '';
+
+    // Modo búsqueda: USUARIOS
+    if (estado.tipoBusqueda === 'usuarios') {
+      $('feed-titulo').textContent = estado.texto
+        ? 'usuarios encontrados para «' + estado.texto + '»'
+        : 'usuarios registrados';
+      $('paginacion').hidden = true;
+
+      if (estado.buscandoUsuarios) {
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'buscando usuarios...' }));
+        return;
+      }
+      if (!estado.usuariosBuscados.length) {
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'no se encontraron usuarios con ese nombre.' }));
+        return;
+      }
+      estado.usuariosBuscados.forEach(function (u) {
+        cont.appendChild(renderTarjetaUsuarioBuscado(u));
+      });
+      return;
+    }
+
+    // Modo búsqueda: TABLONES
+    if (estado.tipoBusqueda === 'tablones') {
+      $('feed-titulo').textContent = estado.texto
+        ? 'tablones encontrados para «' + estado.texto + '»'
+        : 'todos los tablones';
+      $('paginacion').hidden = true;
+
+      if (estado.cargando) {
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'cargando tablones...' }));
+        return;
+      }
+
+      var tabsFiltrados = datos.tableros.filter(function (t) {
+        if (estado.fecha && claveDia(t.fecha) !== estado.fecha) return false;
+        if (!estado.texto) return true;
+        return (t.titulo + ' ' + t.descripcion + ' ' + t.nombre).toLowerCase().indexOf(estado.texto) >= 0;
+      });
+
+      if (!tabsFiltrados.length) {
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'no se encontraron tablones con ese filtro.' }));
+        return;
+      }
+
+      tabsFiltrados.forEach(function (t) {
+        var n = postsDe(t.no).length;
+        var desc = t.descripcion.length > 160 ? t.descripcion.slice(0, 160) + '…' : t.descripcion;
+        cont.appendChild(el('div', { clase: 'tablero-resultado' }, [
+          el('a', { href: '#tablon-' + t.no, texto: t.titulo }),
+          el('span', { clase: 'post-respuestas', texto: ' · ' + n + (n === 1 ? ' post' : ' posts') }),
+          el('p', { clase: 'post-meta', texto: 'creado por ' + (t.autor_username ? '@' + t.autor_username : t.nombre) + ' · ' + formatoHora(t.fecha) }),
+          el('p', { clase: 'contenido', texto: desc })
+        ]));
+      });
+      return;
+    }
+
+    // Modo normal / búsqueda: POSTEOS
+    $('feed-titulo').textContent = r.vista === 'tablero' ? 'posts del tablón' : 'posts recientes';
 
     if (estado.cargando) {
       cont.appendChild(el('p', { clase: 'vacio', texto: 'cargando publicaciones...' }));
@@ -1359,17 +1561,12 @@
       return true;
     }).sort(function (a, b) { return a.bump < b.bump ? 1 : (a.bump > b.bump ? -1 : 0); });
 
-    var tabs = tablerosEncontrados();
-    renderTablerosEncontrados(tabs, lista.length > 0);
-
     if (!lista.length) {
-      if (!tabs.length) {
-        var filtrado = estado.fecha || estado.texto;
-        cont.appendChild(el('p', {
-          clase: 'vacio',
-          texto: filtrado ? 'no hay posts ni tableros con ese filtro.' : 'todavía no hay posts. ¡crea el primero arriba!'
-        }));
-      }
+      var filtrado = estado.fecha || estado.texto;
+      cont.appendChild(el('p', {
+        clase: 'vacio',
+        texto: filtrado ? 'no hay posts con ese filtro.' : 'todavía no hay posts. ¡crea el primero arriba!'
+      }));
     } else {
       var inicio = (estado.pagina - 1) * POR_PAGINA;
       var enVistaGlobal = r.vista === 'inicio';
@@ -1413,7 +1610,11 @@
       var f = estado.fecha.split('-');
       partes.push('día: ' + f[2] + '/' + f[1] + '/' + f[0]);
     }
-    if (estado.texto) partes.push('búsqueda: «' + estado.texto + '»');
+    if (estado.texto) {
+      partes.push('búsqueda (' + estado.tipoBusqueda + '): «' + estado.texto + '»');
+    } else if (estado.tipoBusqueda !== 'posteos') {
+      partes.push('viendo: ' + estado.tipoBusqueda);
+    }
     $('filtro').hidden = !partes.length;
     $('filtro-texto').textContent = partes.join(' · ');
   }
@@ -1437,7 +1638,7 @@
     var p = r.post;
     var esBitacora = p.tipo === 'bitacora';
     var esMio = Boolean(p.es_mio);
-    $('volver').setAttribute('href', p.tablero ? '#tablero-' + p.tablero : '#');
+    $('volver').setAttribute('href', p.tablero ? '#tablon-' + p.tablero : '#');
 
     if (hiloActual !== p.no) {
       hiloActual = p.no;
@@ -1464,14 +1665,9 @@
     }
 
     var accionesOp = [];
-    if (p.permite_mp) {
-      var btnAddOp = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
-      btnAddOp.addEventListener('click', function (e) {
-        e.preventDefault();
-        enviarSolicitudAmistad('post', p.no);
-      });
-      accionesOp.push(btnAddOp);
-    }
+    var btnSegOp = crearBotonSeguirEnItem(p, 'post', p.no);
+    if (btnSegOp) accionesOp.push(btnSegOp);
+
     if (esBitacora && (esMio || soyStaff())) {
       var btnToggleCom = el('a', {
         href: '#',
@@ -1544,12 +1740,10 @@
       });
     }
 
-    // Formulario exclusivo del autor para seguir escribiendo el blog
     if ($('continuar-bitacora')) {
       $('continuar-bitacora').hidden = !(esBitacora && esMio);
     }
 
-    // Zona de comentarios de lectores
     var puedeComentar = !esBitacora || p.permite_comentarios;
     if ($('ir-a-responder')) {
       $('ir-a-responder').hidden = !puedeComentar;
@@ -1585,14 +1779,9 @@
         });
         accionesResp.push(a);
       }
-      if (x.permite_mp) {
-        var btnAddR = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + agregar amigo ]' });
-        btnAddR.addEventListener('click', function (e) {
-          e.preventDefault();
-          enviarSolicitudAmistad('respuesta', x.no);
-        });
-        accionesResp.push(btnAddR);
-      }
+      var btnSegR = crearBotonSeguirEnItem(x, 'respuesta', x.no);
+      if (btnSegR) accionesResp.push(btnSegR);
+
       if (soyStaff() || Boolean(x.es_mio)) {
         accionesResp.push(crearBotonBorrar('respuesta', x.no, p.no));
       }
@@ -1688,13 +1877,13 @@
       { n: st.moderadores || 0, l: 'moderadores activos' },
       { n: st.sesiones_activas || 0, l: 'sesiones abiertas' },
       { n: st.ips_unicas || 0, l: 'ips únicas registradas' },
-      { n: st.tableros || 0, l: 'tableros creados' },
+      { n: st.tableros || 0, l: 'tablones creados' },
       { n: st.posts || 0, l: 'posts normales' },
       { n: st.blogs || 0, l: 'blogs (' + (st.entregas_blog || 0) + ' partes extra)' },
       { n: st.respuestas || 0, l: 'comentarios totales' },
       { n: st.mensajes_privados || 0, l: 'mensajes de chat' },
-      { n: st.amistades_activas || 0, l: 'amistades activas' },
-      { n: st.solicitudes_pendientes || 0, l: 'solicitudes pendientes' }
+      { n: st.amistades_activas || 0, l: 'amigos mutuos' },
+      { n: st.seguimientos_totales || 0, l: 'seguimientos totales' }
     ].forEach(function (item) {
       statsBox.appendChild(el('div', { clase: 'admin-stat-card' }, [
         el('span', { clase: 'admin-stat-num', texto: String(item.n) }),
@@ -1725,7 +1914,11 @@
         var card = el('div', { clase: 'admin-usuario-card' });
 
         var av = u.avatar
-          ? el('img', { src: u.avatar, alt: u.username, clase: 'sesion-avatar' })
+          ? el('img', {
+              src: u.avatar,
+              alt: u.username,
+              clase: 'sesion-avatar' + (u.sin_marco_avatar ? ' sin-marco' : '')
+            })
           : el('span', { clase: 'sesion-avatar-fallback', texto: u.username.slice(0, 1).toUpperCase() });
 
         var badgeRol = u.es_admin
@@ -1758,8 +1951,8 @@
           el('div', { texto: 'registro: ' + formatoFechaCompleta(u.creado_en) }),
           el('div', { texto: 'última conexión: ' + (u.ultima_conexion ? formatoFechaCompleta(u.ultima_conexion) : formatoFechaCompleta(u.creado_en)) }),
           el('div', { texto: 'inicios de sesión: ' + (u.total_inicios_sesion || 1) + ' (' + (u.sesiones_activas || 0) + ' activas)' }),
-          el('div', { texto: 'privacidad: ' + (u.cuenta_privada ? 'privada' : 'pública') + ' · solicitudes: ' + (u.ocultar_mp ? 'no' : 'sí') }),
-          el('div', { texto: 'publicaciones: ' + u.total_posts + ' posts · ' + (u.total_blogs || 0) + ' blogs · ' + u.total_tableros + ' tableros' }),
+          el('div', { texto: 'privacidad: ' + (u.cuenta_privada ? 'privada' : 'pública') + ' · seguidores: ' + (u.ocultar_mp ? 'no' : 'sí') }),
+          el('div', { texto: 'publicaciones: ' + u.total_posts + ' posts · ' + (u.total_blogs || 0) + ' blogs · ' + u.total_tableros + ' tablones' }),
           el('div', { texto: 'interacción: ' + u.total_respuestas + ' comentarios · ' + (u.total_amigos || 0) + ' amigos' }),
           el('div', { texto: 'chats: ' + (u.total_mps_enviados || 0) + ' enviados · ' + (u.total_mps_recibidos || 0) + ' recibidos' }),
           el('div', { texto: 'última ip: ' + (u.ultima_ip || 'sin registrar') })
@@ -1854,12 +2047,12 @@
         return [t.no, t.titulo, t.descripcion, t.nombre, t.autor_username || '', t.autor_id].join(' ').toLowerCase().indexOf(q) >= 0;
       });
       if (!tabs.length) {
-        cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay tableros con ese filtro.' }));
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay tablones con ese filtro.' }));
         return;
       }
       tabs.forEach(function (t) {
         cont.appendChild(el('div', { clase: 'tablero-resultado' }, [
-          el('a', { href: '#tablero-' + t.no, texto: '#' + t.no + ' · ' + t.titulo }),
+          el('a', { href: '#tablon-' + t.no, texto: '#' + t.no + ' · ' + t.titulo }),
           el('span', {
             clase: 'post-meta',
             texto: ' · por ' + (t.autor_username ? '@' + t.autor_username : t.nombre) + ' (#' + t.autor_id + ') · ' + (t.total_posts || 0) + ' posts · ' + formatoFechaCompleta(t.fecha)
@@ -1923,7 +2116,7 @@
         return;
       }
       if (archivo.size > MAX_IMAGEN_BYTES) {
-        mostrarAviso(contenedorAviso, 'la imagen pesa demasiado (máximo 2 mb).', true);
+        mostrarAviso(contenedorAviso, 'la imagen pesa demasiado (máximo 5 mb).', true);
         limpiarPreviewArchivo(prefijo);
         return;
       }
@@ -1971,13 +2164,12 @@
     $('tab-tipo-tablero').className = 'tab-creacion' + (esTablero ? ' activo' : '');
     $('tab-tipo-tablero').setAttribute('aria-selected', String(esTablero));
 
-    $('campo-tablero-destino').hidden = esTablero || esBitacora;
     if ($('campo-opciones-bitacora')) {
       $('campo-opciones-bitacora').hidden = !esBitacora;
     }
 
     $('label-titulo').textContent = esTablero
-      ? 'nombre del tablero *'
+      ? 'nombre del tablón *'
       : esBitacora
         ? 'título del blog *'
         : 'título del post *';
@@ -1987,18 +2179,18 @@
         ? 'ej: crónica de viaje, investigación, diario...'
         : 'escribe un título claro...';
     $('label-contenido').textContent = esTablero
-      ? 'descripción del tablero *'
+      ? 'descripción del tablón *'
       : esBitacora
         ? 'primera entrega / introducción *'
         : 'contenido *';
     $('contenido').maxLength = esTablero ? 2000 : 5000;
     $('contenido').placeholder = esTablero
-      ? '¿de qué trata este tablero?'
+      ? '¿de qué trata este tablón?'
       : esBitacora
         ? 'escribe la primera parte (luego podrás seguir agregando entregas debajo)...'
         : 'escribe aquí tu mensaje...';
     $('btn-publicar').textContent = esTablero
-      ? 'crear tablero'
+      ? 'crear tablón'
       : esBitacora
         ? 'publicar blog'
         : 'publicar post';
@@ -2027,32 +2219,10 @@
 
   $('logo').addEventListener('click', function (e) {
     e.preventDefault();
+    estado.tipoBusqueda = 'posteos';
     limpiarFiltros();
     ir('');
   });
-
-  if ($('nav-foro')) {
-    $('nav-foro').addEventListener('click', function (e) {
-      e.preventDefault();
-      ir('');
-    });
-  }
-
-  if ($('nav-crear')) {
-    $('nav-crear').addEventListener('click', function (e) {
-      e.preventDefault();
-      if (ruta().vista !== 'inicio' && ruta().vista !== 'tablero') {
-        ir('');
-      }
-      setTimeout(function () {
-        if ($('details-crear')) {
-          $('details-crear').open = true;
-          $('details-crear').scrollIntoView({ behavior: 'smooth', block: 'center' });
-          if ($('titulo')) $('titulo').focus({ preventScroll: true });
-        }
-      }, 40);
-    });
-  }
 
   if ($('volver-desde-chats')) {
     $('volver-desde-chats').addEventListener('click', function (e) {
@@ -2065,16 +2235,6 @@
     $('volver-desde-amigos').addEventListener('click', function (e) {
       e.preventDefault();
       ir('');
-    });
-  }
-
-  if ($('form-buscar-usuarios')) {
-    $('form-buscar-usuarios').addEventListener('submit', function (e) {
-      e.preventDefault();
-      buscarUsuariosEnServidor($('input-buscar-usuario').value);
-    });
-    $('input-buscar-usuario').addEventListener('input', function () {
-      buscarUsuariosEnServidor($('input-buscar-usuario').value);
     });
   }
 
@@ -2124,27 +2284,48 @@
     });
   }
 
-  // Pestañas y envío de Login / Registro
+  // Pestañas y envío de Login / Registro / Recuperación de contraseña
   var timerReenvioCodigo = null;
 
   function cambiarTabAuth(modo) {
     var esReg = modo === 'registro';
+    var esRec = modo === 'recuperar';
     $('auth-modo').value = modo;
-    $('tab-auth-login').className = 'tab-creacion' + (!esReg ? ' activo' : '');
-    $('tab-auth-login').setAttribute('aria-selected', String(!esReg));
+
+    $('tab-auth-login').className = 'tab-creacion' + (modo === 'login' ? ' activo' : '');
+    $('tab-auth-login').setAttribute('aria-selected', String(modo === 'login'));
     $('tab-auth-registro').className = 'tab-creacion' + (esReg ? ' activo' : '');
     $('tab-auth-registro').setAttribute('aria-selected', String(esReg));
+    if ($('tab-auth-recuperar')) {
+      $('tab-auth-recuperar').className = 'tab-creacion' + (esRec ? ' activo' : '');
+      $('tab-auth-recuperar').setAttribute('aria-selected', String(esRec));
+    }
 
-    $('campo-auth-email').hidden = !esReg;
-    $('campo-auth-codigo').hidden = !esReg;
-    $('campo-auth-password-confirm').hidden = !esReg;
+    $('campo-auth-username').hidden = esRec;
+    $('auth-username').required = !esRec;
+    $('label-auth-username').textContent = esReg
+      ? 'nombre de usuario (cualquier carácter) *'
+      : 'nombre de usuario o correo *';
+    $('auth-username').maxLength = esReg ? 30 : 120;
 
-    $('auth-email').required = esReg;
-    $('auth-codigo').required = esReg;
-    $('auth-password-confirm').required = esReg;
+    $('campo-auth-email').hidden = !(esReg || esRec);
+    $('campo-auth-codigo').hidden = !(esReg || esRec);
+    $('campo-auth-password-confirm').hidden = !(esReg || esRec);
 
-    $('auth-password').setAttribute('autocomplete', esReg ? 'new-password' : 'current-password');
-    $('btn-auth-submit').textContent = esReg ? 'crear cuenta y entrar' : 'entrar a mi cuenta';
+    $('auth-email').required = esReg || esRec;
+    $('auth-codigo').required = esReg || esRec;
+    $('auth-password-confirm').required = esReg || esRec;
+
+    $('label-auth-password').textContent = esRec ? 'nueva contraseña *' : 'contraseña *';
+    $('auth-password').setAttribute('autocomplete', (esReg || esRec) ? 'new-password' : 'current-password');
+    if ($('link-olvide-clave-wrap')) {
+      $('link-olvide-clave-wrap').hidden = modo !== 'login';
+    }
+    $('btn-auth-submit').textContent = esReg
+      ? 'crear cuenta y entrar'
+      : esRec
+        ? 'cambiar contraseña y entrar'
+        : 'entrar a mi cuenta';
   }
 
   if ($('tab-auth-login')) {
@@ -2152,6 +2333,26 @@
   }
   if ($('tab-auth-registro')) {
     $('tab-auth-registro').addEventListener('click', function () { cambiarTabAuth('registro'); });
+  }
+  if ($('tab-auth-recuperar')) {
+    $('tab-auth-recuperar').addEventListener('click', function () { cambiarTabAuth('recuperar'); });
+  }
+  if ($('btn-ir-recuperar')) {
+    $('btn-ir-recuperar').addEventListener('click', function (e) {
+      e.preventDefault();
+      cambiarTabAuth('recuperar');
+      if ($('auth-email')) $('auth-email').focus();
+    });
+  }
+  if ($('link-recuperar-desde-perfil')) {
+    $('link-recuperar-desde-perfil').addEventListener('click', function (e) {
+      e.preventDefault();
+      ir('acceso');
+      setTimeout(function () {
+        cambiarTabAuth('recuperar');
+        if ($('auth-email')) $('auth-email').focus();
+      }, 30);
+    });
   }
   if ($('btn-seguir-invitado')) {
     $('btn-seguir-invitado').addEventListener('click', function () {
@@ -2168,12 +2369,17 @@
         return;
       }
 
+      var modo = $('auth-modo').value;
+      var endpointCodigo = modo === 'recuperar'
+        ? '/api/auth/recuperar/enviar-codigo'
+        : '/api/auth/enviar-codigo';
+
       var btn = $('btn-enviar-codigo');
       btn.disabled = true;
       btn.textContent = 'enviando...';
 
       try {
-        var res = await fetch('/api/auth/enviar-codigo', {
+        var res = await fetch(endpointCodigo, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: email })
@@ -2217,6 +2423,57 @@
       var modo = $('auth-modo').value;
       var username = $('auth-username').value.trim();
       var password = $('auth-password').value;
+
+      if (modo === 'recuperar') {
+        var emailRec = $('auth-email').value.trim();
+        var codigoRec = $('auth-codigo').value.trim();
+        var confirmRec = $('auth-password-confirm').value;
+        if (!emailRec || !codigoRec || !password) return;
+        if (password !== confirmRec) {
+          mostrarAviso($('vista-acceso'), 'las contraseñas no coinciden.', true);
+          $('auth-password-confirm').focus();
+          return;
+        }
+
+        var btnRec = $('btn-auth-submit');
+        btnRec.disabled = true;
+        btnRec.textContent = 'actualizando clave...';
+
+        try {
+          var resRec = await fetch('/api/auth/recuperar/confirmar', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              email: emailRec,
+              codigo: codigoRec,
+              nuevaPassword: password,
+              confirmarPassword: confirmRec
+            })
+          });
+          var dataRec = await resRec.json();
+          if (!resRec.ok) {
+            mostrarAviso($('vista-acceso'), dataRec.error || 'no se pudo restablecer la contraseña.', true);
+            return;
+          }
+
+          sessionToken = dataRec.sessionToken;
+          localStorage.setItem('daithona_session_token', sessionToken);
+          estado.cuenta = dataRec.cuenta;
+          estado.adminDbData = null;
+          $('form-auth').reset();
+          cambiarTabAuth('login');
+          cerrarChatMP();
+          await cargarDatosDesdeServidor(false);
+          ir('perfil-' + encodeURIComponent(dataRec.cuenta.username));
+        } catch (errRec) {
+          mostrarAviso($('vista-acceso'), 'error de red al cambiar la contraseña.', true);
+        } finally {
+          btnRec.disabled = false;
+          btnRec.textContent = 'cambiar contraseña y entrar';
+        }
+        return;
+      }
+
       if (!username || !password) return;
 
       var payload = { username: username, password: password };
@@ -2271,7 +2528,7 @@
     });
   }
 
-  // Editor de perfil (Avatar, Banner, Bio)
+  // Editor de perfil (Nombre, Avatar, Sin marco PNG, Banner, Bio)
   if ($('btn-cancelar-perfil')) {
     $('btn-cancelar-perfil').addEventListener('click', function () {
       estado.editandoPerfil = false;
@@ -2284,10 +2541,16 @@
       e.preventDefault();
       if (!estado.cuenta) return;
 
+      var nuevoNombre = $('edit-username').value.trim();
+      if (!nuevoNombre) {
+        mostrarAviso($('perfil-editor-box'), 'el nombre de perfil no puede estar vacío.', true);
+        return;
+      }
+
       var avFile = $('edit-avatar').files[0];
       var bnFile = $('edit-banner').files[0];
       if ((avFile && avFile.size > MAX_IMAGEN_BYTES) || (bnFile && bnFile.size > MAX_IMAGEN_BYTES)) {
-        mostrarAviso($('perfil-editor-box'), 'cada imagen puede pesar como máximo 2 mb.', true);
+        mostrarAviso($('perfil-editor-box'), 'cada imagen puede pesar como máximo 5 mb.', true);
         return;
       }
 
@@ -2297,7 +2560,9 @@
 
       try {
         var fd = new FormData();
+        fd.append('username', nuevoNombre);
         fd.append('bio', $('edit-bio').value.trim());
+        if ($('edit-sin-marco').checked) fd.append('sinMarcoAvatar', '1');
         if ($('edit-quitar-avatar').checked) fd.append('quitarAvatar', '1');
         if ($('edit-quitar-banner').checked) fd.append('quitarBanner', '1');
         if (avFile) fd.append('avatar', avFile);
@@ -2318,12 +2583,62 @@
         estado.editandoPerfil = false;
         perfilActualUsuario = '';
         await cargarDatosDesdeServidor(true);
-        renderVistaPerfil(data.cuenta.username);
+        ir('perfil-' + encodeURIComponent(data.cuenta.username));
+        mostrarAviso($('vista-perfil'), 'perfil actualizado correctamente.', false);
       } catch (err) {
         mostrarAviso($('perfil-editor-box'), 'error de red al guardar el perfil.', true);
       } finally {
         btn.disabled = false;
         btn.textContent = 'guardar cambios';
+      }
+    });
+  }
+
+  // Cambio de contraseña desde el editor de perfil
+  if ($('form-cambiar-password')) {
+    $('form-cambiar-password').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      if (!estado.cuenta) return;
+
+      var actual = $('pass-actual').value;
+      var nueva = $('pass-nueva').value;
+      var confirm = $('pass-nueva-confirm').value;
+
+      if (!actual || !nueva) {
+        mostrarAviso($('perfil-editor-box'), 'completa tu contraseña actual y la nueva.', true);
+        return;
+      }
+      if (nueva !== confirm) {
+        mostrarAviso($('perfil-editor-box'), 'las contraseñas nuevas no coinciden.', true);
+        return;
+      }
+
+      var btn = $('btn-cambiar-password');
+      btn.disabled = true;
+      btn.textContent = 'actualizando...';
+
+      try {
+        var res = await fetch('/api/auth/cambiar-password', {
+          method: 'POST',
+          headers: headersAuth({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            passwordActual: actual,
+            nuevaPassword: nueva,
+            confirmarPassword: confirm
+          })
+        });
+        var data = await res.json();
+        if (!res.ok) {
+          mostrarAviso($('perfil-editor-box'), data.error || 'no se pudo cambiar la contraseña.', true);
+          return;
+        }
+        $('form-cambiar-password').reset();
+        mostrarAviso($('perfil-editor-box'), data.mensaje || 'contraseña actualizada correctamente.', false);
+      } catch (err) {
+        mostrarAviso($('perfil-editor-box'), 'error de red al cambiar contraseña.', true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'actualizar contraseña';
       }
     });
   }
@@ -2358,7 +2673,7 @@
     renderCalendario(ruta());
   });
 
-  // Orden de tableros
+  // Orden de tablones
   Array.prototype.forEach.call(document.querySelectorAll('#orden-tableros a'), function (a) {
     a.addEventListener('click', function (e) {
       e.preventDefault();
@@ -2367,12 +2682,33 @@
     });
   });
 
-  // Búsqueda
+  // Selector de tipo de búsqueda (posteos / tablones / usuarios)
+  function seleccionarTipoBusqueda(nuevoTipo) {
+    estado.tipoBusqueda = nuevoTipo;
+    estado.pagina = 1;
+    actualizarTabsBusqueda();
+    if (nuevoTipo === 'usuarios') {
+      buscarUsuariosEnServidor($('q').value.trim());
+    }
+    volverAlListado();
+  }
+
+  if ($('busq-tipo-posteos')) {
+    $('busq-tipo-posteos').addEventListener('click', function () { seleccionarTipoBusqueda('posteos'); });
+  }
+  if ($('busq-tipo-tablones')) {
+    $('busq-tipo-tablones').addEventListener('click', function () { seleccionarTipoBusqueda('tablones'); });
+  }
+  if ($('busq-tipo-usuarios')) {
+    $('busq-tipo-usuarios').addEventListener('click', function () { seleccionarTipoBusqueda('usuarios'); });
+  }
+
   $('q').addEventListener('input', function () {
     $('btn-limpiar-q').hidden = !$('q').value.length;
   });
 
   $('btn-limpiar-q').addEventListener('click', function () {
+    estado.tipoBusqueda = 'posteos';
     limpiarFiltros();
     render();
   });
@@ -2381,16 +2717,20 @@
     e.preventDefault();
     estado.texto = $('q').value.trim().toLowerCase();
     estado.pagina = 1;
+    if (estado.tipoBusqueda === 'usuarios') {
+      buscarUsuariosEnServidor(estado.texto);
+    }
     volverAlListado();
   });
 
   $('quitar-filtro').addEventListener('click', function (e) {
     e.preventDefault();
+    estado.tipoBusqueda = 'posteos';
     limpiarFiltros();
     render();
   });
 
-  // Sesión y Privacidad (Solicitudes de amistad y Cuenta Privada)
+  // Sesión y Privacidad (Permitir seguidores y Cuenta Privada)
   if ($('toggle-ver-id')) {
     $('toggle-ver-id').addEventListener('click', function (e) {
       e.preventDefault();
@@ -2415,8 +2755,8 @@
           mostrarAviso(
             $('centro'),
             nuevoEstado
-              ? 'solicitudes bloqueadas: nadie podrá enviarte solicitudes de amistad.'
-              : 'solicitudes activadas: otros usuarios pueden enviarte solicitudes de amistad.',
+              ? 'seguidores bloqueados: nadie nuevo podrá seguirte.'
+              : 'seguidores activados: otros usuarios pueden seguirte.',
             false
           );
         }
@@ -2440,7 +2780,7 @@
           mostrarAviso(
             $('centro'),
             nuevoPrivada
-              ? 'cuenta privada: solo tus amigos podrán ver tus publicaciones.'
+              ? 'cuenta privada: solo tus amigos mutuos podrán ver tus publicaciones.'
               : 'cuenta pública: todos pueden ver tus publicaciones.',
             false
           );
@@ -2461,25 +2801,19 @@
       var btn = $('mp-eliminar-contacto');
       if (btn.dataset.confirmado !== '1') {
         btn.dataset.confirmado = '1';
-        btn.textContent = '[ ¿confirmar eliminación? ]';
+        btn.textContent = '[ ¿confirmar dejar de seguir? ]';
         setTimeout(function () {
           if (btn.parentNode) {
             btn.dataset.confirmado = '';
-            btn.textContent = '[ eliminar amigo ]';
+            btn.textContent = '[ dejar de seguir ]';
           }
         }, 3500);
         return;
       }
       btn.dataset.confirmado = '';
-      btn.textContent = '[ eliminar amigo ]';
+      btn.textContent = '[ dejar de seguir ]';
       if (!estado.chatActivo) return;
-      await fetch('/api/mp/contacto/' + estado.chatActivo, {
-        method: 'DELETE',
-        headers: headersAuth()
-      });
-      cerrarChatMP();
-      cargarBandejaMP();
-      cargarDatosDesdeServidor(true);
+      await dejarDeSeguirUsuario(estado.chatActivo);
     });
 
     $('mp-input').addEventListener('input', actualizarContadorMP);
@@ -2503,7 +2837,7 @@
         return;
       }
       if (archivo.size > MAX_IMAGEN_BYTES) {
-        mostrarAviso($('mp-chat-box'), 'la imagen pesa demasiado (máximo 2 mb).', true);
+        mostrarAviso($('mp-chat-box'), 'la imagen pesa demasiado (máximo 5 mb).', true);
         limpiarImagenMP();
         return;
       }
@@ -2530,7 +2864,7 @@
       if (!txt && !archivo) return;
 
       if (archivo && archivo.size > MAX_IMAGEN_BYTES) {
-        mostrarAviso($('mp-chat-box'), 'la imagen pesa demasiado (máximo 2 mb).', true);
+        mostrarAviso($('mp-chat-box'), 'la imagen pesa demasiado (máximo 5 mb).', true);
         return;
       }
 
@@ -2587,8 +2921,8 @@
   }
   if ($('tab-tipo-tablero')) {
     $('tab-tipo-tablero').addEventListener('click', function () {
-      if (!soyStaff()) {
-        mostrarAviso($('crear'), 'solo los administradores y moderadores pueden crear tableros.', true);
+      if (!esCuentaRegistrada()) {
+        mostrarAviso($('crear'), 'debes iniciar sesión con una cuenta verificada para crear tablones.', true);
         return;
       }
       cambiarModoCreacion('tablero');
@@ -2609,10 +2943,11 @@
   configurarPreviewArchivo('r', $('r-imagen'), $('r-preview-box'), $('r-preview-img'), $('r-quitar-img'), $('responder'));
   configurarPreviewArchivo('b', $('b-imagen'), $('b-preview-box'), $('b-preview-img'), $('b-quitar-img'), $('continuar-bitacora'));
 
-  // Crear post, blog o tablero
+  // Crear post, blog o tablón
   $('form-crear').addEventListener('submit', async function (e) {
     e.preventDefault();
     var f = e.target;
+    var r = ruta();
     var tipo = $('input-tipo').value;
     var nombre = f.elements.nombre.value.trim() || 'anónimo';
     var titulo = f.elements.titulo.value.trim();
@@ -2621,13 +2956,13 @@
     if (!titulo || !contenido) return;
 
     if (tipo === 'tablero' && existeTablero(titulo)) {
-      f.elements.titulo.setCustomValidity('ya existe un tablero con ese nombre');
+      f.elements.titulo.setCustomValidity('ya existe un tablón con ese nombre');
       f.elements.titulo.reportValidity();
       return;
     }
 
     if (archivo && archivo.size > MAX_IMAGEN_BYTES) {
-      mostrarAviso($('crear'), 'la imagen pesa demasiado (máximo 2 mb).', true);
+      mostrarAviso($('crear'), 'la imagen pesa demasiado (máximo 5 mb).', true);
       return;
     }
 
@@ -2641,8 +2976,9 @@
       formData.append('titulo', titulo);
       formData.append('contenido', contenido);
       if (archivo) formData.append('thumbnail', archivo);
-      if (tipo === 'post' && $('select-tablero').value) {
-        formData.append('tablero', $('select-tablero').value);
+      // Si estás dentro de un tablón, el post se publica automáticamente en ese tablón; si no, en el foro libre
+      if (tipo === 'post' && r.vista === 'tablero' && r.tablero) {
+        formData.append('tablero', String(r.tablero));
       }
       if (tipo === 'bitacora') {
         formData.append('tipo', 'bitacora');
@@ -2666,11 +3002,12 @@
       if ($('bitacora-permite-comentarios')) $('bitacora-permite-comentarios').checked = true;
       limpiarPreviewArchivo('crear');
       $('details-crear').open = false;
+      estado.tipoBusqueda = 'posteos';
       limpiarFiltros();
 
       if (tipo === 'tablero') {
         datos.tableros.unshift(data);
-        ir('tablero-' + data.no);
+        ir('tablon-' + data.no);
       } else {
         datos.posts.unshift(data);
         render();
@@ -2680,7 +3017,7 @@
     } finally {
       btnSubmit.disabled = false;
       btnSubmit.textContent = tipo === 'tablero'
-        ? 'crear tablero'
+        ? 'crear tablón'
         : tipo === 'bitacora'
           ? 'publicar blog'
           : 'publicar post';
@@ -2699,7 +3036,7 @@
     var archivo = f.elements.imagen.files[0];
 
     if (archivo && archivo.size > MAX_IMAGEN_BYTES) {
-      mostrarAviso($('responder'), 'la imagen pesa demasiado (máximo 2 mb).', true);
+      mostrarAviso($('responder'), 'la imagen pesa demasiado (máximo 5 mb).', true);
       return;
     }
 
@@ -2762,7 +3099,7 @@
         return;
       }
       if (archivo && archivo.size > MAX_IMAGEN_BYTES) {
-        mostrarAviso($('continuar-bitacora'), 'la imagen pesa demasiado (máximo 2 mb).', true);
+        mostrarAviso($('continuar-bitacora'), 'la imagen pesa demasiado (máximo 5 mb).', true);
         return;
       }
 
