@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="estilos.css?v=19">
+  <link rel="stylesheet" href="estilos.css?v=20">
 </head>
 <body>
 
@@ -30,7 +30,7 @@
               <button type="button" id="busq-tipo-usuarios" class="tab-busqueda" aria-selected="false">usuario</button>
             </div>
             <div class="campo-busqueda-grupo">
-              <input type="text" id="q" name="q" placeholder="título, texto o autor..." autocomplete="off" aria-label="Palabra clave">
+              <input type="text" id="q" name="q" size="1" placeholder="título, texto o autor..." autocomplete="off" aria-label="Palabra clave">
               <button type="button" id="btn-limpiar-q" title="Limpiar búsqueda" aria-label="Limpiar búsqueda" hidden>×</button>
             </div>
             <button type="submit" class="btn-ancho">buscar</button>
@@ -80,7 +80,7 @@
           </details>
           <details class="faq-item">
             <summary>¿cómo funcionan amigos y chats?</summary>
-            <p>sigue a cualquier usuario; cuando te siga de vuelta serán amigos y se habilitará el chat privado.</p>
+            <p>sigue a cualquier usuario; cuando te siga de vuelta serán amigos y podrás abrir el chat privado desde amigos.</p>
           </details>
           <details class="faq-item">
             <summary>¿cómo funciona la privacidad?</summary>
@@ -93,20 +93,21 @@
     <!-- ========== CENTRO: CONTENIDO PRINCIPAL ========== -->
     <main id="centro">
 
-      <!-- 1. Pestaña dedicada de Chats (#chats) -->
-      <section id="vista-chats" hidden aria-label="Chats con amigos">
+      <!-- 1. Vista de Amigos, Seguimientos y Chat Privado (#amigos) -->
+      <section id="vista-amigos" hidden aria-label="Mis amigos y chats">
         <div class="barra-superior-vista">
-          <a href="#" id="volver-desde-chats">&lt; volver al foro</a>
-          <a href="#amigos">amigos</a>
+          <a href="#" id="volver-desde-amigos">&lt; volver al foro</a>
+          <span class="vista-etiqueta">amigos</span>
         </div>
 
         <div class="panel-centro-caja">
-          <h2>chats</h2>
-          <div class="chats-bandeja-cuerpo">
-            <div id="mp-contactos"></div>
+          <h2>amigos</h2>
+          <div class="amigos-cuerpo">
+            <div id="lista-mis-amigos"></div>
           </div>
         </div>
 
+        <!-- Caja de chat que se abre al elegir "chatear" con un amigo -->
         <div id="mp-chat-box" hidden>
           <h2 id="mp-chat-titulo">chat</h2>
           <div class="mp-chat-acciones-top">
@@ -130,21 +131,6 @@
               <button type="submit" id="mp-btn-enviar">enviar</button>
             </div>
           </form>
-        </div>
-      </section>
-
-      <!-- 1A. Vista de Amigos y Seguimientos (#amigos) -->
-      <section id="vista-amigos" hidden aria-label="Mis amigos y seguidores">
-        <div class="barra-superior-vista">
-          <a href="#" id="volver-desde-amigos">&lt; volver al foro</a>
-          <a href="#chats">chats</a>
-        </div>
-
-        <div class="panel-centro-caja">
-          <h2>amigos</h2>
-          <div class="amigos-cuerpo">
-            <div id="lista-mis-amigos"></div>
-          </div>
         </div>
 
         <div id="caja-seguidores-pendientes" class="panel-centro-caja" hidden>
@@ -526,10 +512,9 @@
         </div>
       </section>
 
-      <!-- Accesos directos a la derecha debajo de tu sesión (sin cuadro de navegación) -->
+      <!-- Accesos directos a la derecha debajo de tu sesión -->
       <nav id="accesos-derecha" aria-label="Accesos directos">
         <a href="#amigos" id="nav-amigos">amigos</a>
-        <a href="#chats" id="nav-chats">chats</a>
         <a href="#admin-db" id="nav-admin-db" hidden>base de datos</a>
       </nav>
     </aside>
@@ -544,6 +529,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=19"></script>
+  <script src="app.js?v=20"></script>
 </body>
 </html>
