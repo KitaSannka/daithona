@@ -1,7 +1,7 @@
 /* =====================================================
-DAITHONA - estilos.css (v24 Completo)
+DAITHONA - estilos.css (v25 Completo)
 Estética Frutiger Aero / 2chan
-Paleta celeste/blanquecina sin tonos rojos ni bordes blancos
+Paleta 100% celeste, azul y blanco (sin rojo ni rosado)
 ===================================================== */
 
 :root {
@@ -10,22 +10,22 @@ Paleta celeste/blanquecina sin tonos rojos ni bordes blancos
 --azul-borde: #2f8de4;
 --azul-borde-suave: #7abdf2;
 --azul-enlace: #1659b5;
+--azul-activo: #1b6ed6;
+--azul-activo-borde: #114c9e;
 --azul-texto: #13355e;
 --azul-texto-suave: #3d6ea8;
---rosa-acento: #e8458b;
---rosa-oscuro: #c4276b;
 --verde-positivo: #1b8747;
 --celeste-alerta: #1d6ec2;
 
---panel-lateral-bg: rgba(158, 212, 253, 0.80);
---panel-central-bg: rgba(238, 248, 255, 0.91);
---superficie-blanca: rgba(248, 253, 255, 0.92);
+--panel-lateral-bg: rgba(158, 212, 253, 0.82);
+--panel-central-bg: rgba(238, 248, 255, 0.92);
+--superficie-blanca: rgba(248, 253, 255, 0.95);
 --burbuja-mia: #dcf4ff;
 --burbuja-otro: rgba(246, 251, 255, 0.96);
 
 --radio: 4px;
 --radio-chico: 3px;
---sombra-panel: 0 1px 4px rgba(18, 78, 150, 0.28);
+--sombra-panel: 0 1px 4px rgba(18, 78, 150, 0.25);
 }
 
 {
@@ -69,13 +69,14 @@ transition: color 0.12s ease;
 }
 
 a:hover {
-color: var(--rosa-acento);
+color: #0d438f;
 text-decoration: underline;
 }
 
 a.activo {
-color: var(--rosa-acento);
+color: #0d438f;
 font-weight: bold;
+text-decoration: underline;
 }
 
 h2, h3, p, ul {
@@ -84,12 +85,12 @@ margin-top: 0;
 
 hr {
 border: 0;
-border-top: 1px dotted #7bb8ee;
+border-top: 1px solid #96cbf7;
 margin: 10px 0;
 }
 
 /* =====================================================
-CABECERA (LOGO SOLO AL CENTRO)
+CABECERA (LOGO CELESTE CLARITO)
 ===================================================== */
 #cabecera {
 text-align: center;
@@ -101,18 +102,18 @@ max-width: 1120px;
 font-family: 'Baloo 2', 'Arial Rounded MT Bold', sans-serif;
 font-size: 42px;
 font-weight: 800;
-color: #1976d2;
+color: #38a3ff;
 letter-spacing: -1px;
 text-decoration: none;
 text-shadow:
-0 2px 0 #0d47a1,
-0 3px 8px rgba(10, 50, 110, 0.35);
+0 2px 0 #1769c7,
+0 3px 8px rgba(18, 88, 175, 0.30);
 display: inline-block;
 line-height: 1;
 }
 
 #logo:hover {
-color: #2196f3;
+color: #54b2ff;
 text-decoration: none;
 }
 
@@ -131,7 +132,8 @@ align-items: start;
 #columna-izquierda,
 #columna-derecha {
 width: 224px;
-min-width: 0;
+min-width: 224px;
+max-width: 224px;
 }
 
 #centro {
@@ -146,6 +148,7 @@ PANELES LATERALES Y CENTRALES
 #ayuda-lateral,
 #tableros,
 #panel-usuario {
+width: 100%;
 background: var(--panel-lateral-bg);
 border: 1px solid var(--azul-borde);
 border-radius: var(--radio);
@@ -173,7 +176,7 @@ margin-bottom: 12px;
 overflow: hidden;
 }
 
-/* Encabezados celestes con onda inferior estilo 2chan */
+/* Encabezados celestes en rectángulos rectos limpios (sin puntos ni ondas) */
 #calendario h2,
 #ayuda-lateral h2,
 #tableros h2,
@@ -183,18 +186,17 @@ overflow: hidden;
 #mp-chat-box > h2,
 #details-busqueda > summary,
 #details-crear > summary {
-background-color: var(--azul-header);
-background-image: radial-gradient(circle at 6px 100%, rgba(238, 248, 255, 0.88) 3px, transparent 3.5px);
-background-size: 12px 6px;
-background-repeat: repeat-x;
-background-position: bottom;
+display: block;
+width: 100%;
+background: linear-gradient(180deg, #6dc2fa 0%, #4ba8ef 100%);
+border-bottom: 1px solid var(--azul-borde);
 color: #ffffff;
 font-size: 11px;
 font-weight: bold;
-letter-spacing: 2.2px;
+letter-spacing: 2px;
 text-align: center;
-text-shadow: 0 1px 1px rgba(20, 90, 170, 0.65);
-padding: 5px 8px 8px;
+text-shadow: 0 1px 1px rgba(18, 82, 160, 0.65);
+padding: 6px 8px;
 margin-bottom: 8px;
 }
 
@@ -203,6 +205,7 @@ margin-bottom: 8px;
 cursor: pointer;
 list-style: none;
 margin-bottom: 0;
+border-bottom: 0;
 }
 
 #details-busqueda > summary::-webkit-details-marker,
@@ -213,6 +216,7 @@ display: none;
 #details-busqueda[open] > summary,
 #details-crear[open] > summary {
 margin-bottom: 8px;
+border-bottom: 1px solid var(--azul-borde);
 }
 
 /* =====================================================
@@ -224,6 +228,7 @@ input[type="password"],
 textarea,
 select {
 width: 100%;
+min-width: 0;
 font-family: inherit;
 font-size: 12px;
 color: var(--azul-texto);
@@ -285,7 +290,7 @@ text-shadow: none;
 
 .btn-secundario:hover:not(:disabled) {
 background: #ffffff;
-color: var(--rosa-acento);
+color: #0d438f;
 }
 
 .btn-borrar {
@@ -294,7 +299,7 @@ font-size: 11px;
 }
 
 .btn-borrar:hover {
-color: var(--rosa-acento);
+color: #0d438f;
 }
 
 .btn-conectar {
@@ -304,40 +309,56 @@ font-weight: bold;
 }
 
 /* =====================================================
-COLUMNA IZQUIERDA: BUSCADOR, CALENDARIO Y AYUDA
+COLUMNA IZQUIERDA: BUSCADOR (SIN DEFORMARSE), CALENDARIO Y AYUDA
 ===================================================== */
+#details-busqueda {
+width: 100%;
+}
+
 #form-busqueda {
+width: 100%;
 padding: 0 10px 10px;
 }
 
 .busqueda-tipos {
 display: grid;
-grid-template-columns: repeat(3, 1fr);
+grid-template-columns: repeat(3, minmax(0, 1fr));
 gap: 3px;
+width: 100%;
 margin-bottom: 6px;
 }
 
 .tab-busqueda {
-padding: 3px 2px;
+width: 100%;
+min-width: 0;
+padding: 4px 2px;
 font-size: 10px;
-background: rgba(238, 248, 255, 0.92);
+line-height: 1.2;
+text-align: center;
+white-space: nowrap;
+overflow: hidden;
+text-overflow: ellipsis;
+background: rgba(238, 248, 255, 0.95);
 color: var(--azul-enlace);
 border: 1px solid #7abdf2;
 text-shadow: none;
 }
 
 .tab-busqueda.activo {
-background: var(--rosa-acento);
+background: linear-gradient(180deg, #3b96f0 0%, #1d6ec2 100%);
 color: #ffffff;
-border-color: var(--rosa-oscuro);
+border-color: var(--azul-activo-borde);
+text-shadow: 0 1px 1px rgba(10, 45, 95, 0.55);
 }
 
 .campo-busqueda-grupo {
 position: relative;
+width: 100%;
 margin-bottom: 6px;
 }
 
 .campo-busqueda-grupo input {
+width: 100%;
 padding-right: 22px;
 }
 
@@ -394,7 +415,7 @@ font-weight: bold;
 }
 
 #cal-tabla td.seleccionado {
-background: var(--rosa-acento);
+background: var(--azul-activo);
 color: #ffffff;
 border-radius: 2px;
 }
@@ -420,7 +441,7 @@ padding: 0 10px;
 }
 
 .faq-item {
-border-bottom: 1px dotted rgba(47, 141, 228, 0.45);
+border-bottom: 1px solid rgba(47, 141, 228, 0.35);
 padding: 5px 0;
 font-size: 11px;
 }
@@ -442,7 +463,7 @@ display: none;
 }
 
 .faq-item summary:hover {
-color: var(--rosa-acento);
+color: #0d438f;
 }
 
 .faq-item p {
@@ -463,12 +484,12 @@ display: flex;
 flex-wrap: wrap;
 gap: 6px;
 margin-bottom: 10px;
-border-bottom: 1px dotted #7abdf2;
+border-bottom: 1px solid #96cbf7;
 padding-bottom: 8px;
 }
 
 .tab-creacion {
-background: rgba(238, 248, 255, 0.92);
+background: rgba(238, 248, 255, 0.95);
 color: var(--azul-enlace);
 border: 1px solid #7abdf2;
 text-shadow: none;
@@ -476,9 +497,10 @@ padding: 4px 12px;
 }
 
 .tab-creacion.activo {
-background: var(--rosa-acento);
+background: linear-gradient(180deg, #3b96f0 0%, #1d6ec2 100%);
 color: #ffffff;
-border-color: var(--rosa-oscuro);
+border-color: var(--azul-activo-borde);
+text-shadow: 0 1px 1px rgba(10, 45, 95, 0.55);
 }
 
 .bitacora-opcion-box {
@@ -565,7 +587,7 @@ font-size: 11px;
 margin-top: 6px;
 padding: 6px 8px;
 background: var(--superficie-blanca);
-border: 1px dotted #4ba0e8;
+border: 1px solid #4ba0e8;
 border-radius: var(--radio-chico);
 display: inline-flex;
 align-items: center;
@@ -631,7 +653,7 @@ display: none;
 font-size: 11px;
 font-weight: bold;
 color: var(--azul-enlace);
-border-bottom: 1px dotted #7abdf2;
+border-bottom: 1px solid #96cbf7;
 padding-bottom: 4px;
 margin: 10px 0 8px;
 }
@@ -707,11 +729,11 @@ color: var(--azul-enlace);
 
 .badge-bitacora {
 font-size: 10px;
-background: rgba(232, 69, 139, 0.14);
-border: 1px solid rgba(232, 69, 139, 0.45);
+background: rgba(92, 184, 246, 0.24);
+border: 1px solid #5cb8f6;
 border-radius: 2px;
 padding: 0 5px;
-color: var(--rosa-oscuro);
+color: var(--azul-enlace);
 font-weight: bold;
 }
 
@@ -832,7 +854,7 @@ justify-content: space-between;
 align-items: center;
 margin-bottom: 8px;
 padding-bottom: 5px;
-border-bottom: 1px dotted #7abdf2;
+border-bottom: 1px solid #96cbf7;
 font-size: 11px;
 }
 
@@ -856,7 +878,7 @@ margin-top: 10px;
 .bitacora-entrega {
 background: rgba(247, 252, 255, 0.88);
 border: 1px solid #8ac6f5;
-border-left: 3px solid var(--rosa-acento);
+border-left: 3px solid var(--azul-borde);
 border-radius: var(--radio-chico);
 padding: 8px 10px;
 margin-bottom: 8px;
@@ -938,7 +960,7 @@ gap: 10px;
 
 #responder {
 margin-top: 12px;
-border-top: 1px dotted var(--azul-header);
+border-top: 1px solid #96cbf7;
 padding-top: 8px;
 }
 
@@ -950,8 +972,8 @@ color: var(--azul-enlace);
 }
 
 #responder-a {
-background: rgba(232, 69, 139, 0.1);
-border: 1px solid var(--rosa-acento);
+background: rgba(214, 238, 255, 0.85);
+border: 1px solid var(--azul-borde);
 border-radius: var(--radio-chico);
 padding: 5px 8px;
 display: flex;
@@ -977,7 +999,7 @@ margin: 0;
 
 #lista-tableros li {
 padding: 3px 0;
-border-bottom: 1px dotted rgba(75, 160, 232, 0.38);
+border-bottom: 1px solid rgba(75, 160, 232, 0.3);
 display: flex;
 justify-content: space-between;
 align-items: baseline;
@@ -996,7 +1018,7 @@ white-space: nowrap;
 
 .sesion-cuenta-box {
 padding: 4px 10px 8px;
-border-bottom: 1px dotted rgba(75, 160, 232, 0.45);
+border-bottom: 1px solid rgba(75, 160, 232, 0.35);
 font-size: 11px;
 }
 
@@ -1086,7 +1108,7 @@ justify-content: space-between;
 align-items: center;
 padding: 5px 10px;
 font-size: 11px;
-border-bottom: 1px dotted rgba(75, 160, 232, 0.45);
+border-bottom: 1px solid rgba(75, 160, 232, 0.35);
 }
 
 .sesion-fila:last-child {
@@ -1242,7 +1264,7 @@ display: flex;
 flex-wrap: wrap;
 gap: 6px;
 margin-bottom: 10px;
-border-bottom: 1px dotted #7abdf2;
+border-bottom: 1px solid #96cbf7;
 padding-bottom: 8px;
 }
 
@@ -1306,8 +1328,8 @@ margin-bottom: 6px;
 }
 
 .usuario-card-item.activo {
-border-color: var(--rosa-acento);
-background: rgba(255, 240, 247, 0.94);
+border-color: var(--azul-borde);
+background: rgba(214, 238, 255, 0.94);
 }
 
 .usuario-card-izq {
@@ -1385,7 +1407,7 @@ color: var(--verde-positivo);
 }
 
 .mp-msg.otro .mp-msg-autor {
-color: var(--rosa-oscuro);
+color: var(--azul-enlace);
 }
 
 .mp-msg-img {
@@ -1422,7 +1444,7 @@ font-size: 11px;
 }
 
 #mp-contador.limite {
-color: var(--rosa-acento);
+color: var(--azul-enlace);
 font-weight: bold;
 }
 
@@ -1554,11 +1576,15 @@ width: 100%;
 #columna-derecha {
 order: 2;
 width: 100%;
+min-width: 0;
+max-width: none;
 }
 
 #columna-izquierda {
 order: 3;
 width: 100%;
+min-width: 0;
+max-width: none;
 }
 
 .form-fila-doble,
