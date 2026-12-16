@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="estilos.css?v=18">
+  <link rel="stylesheet" href="estilos.css?v=19">
 </head>
 <body>
 
@@ -18,23 +18,24 @@
 
   <div id="contenedor">
 
-    <!-- ========== IZQUIERDA: BÚSQUEDA + CALENDARIO + NAVEGACIÓN ========== -->
-    <aside id="columna-izquierda" aria-label="Herramientas, fecha y navegación">
+    <!-- ========== IZQUIERDA: BUSCADOR DESPLEGABLE + CALENDARIO + AYUDA ========== -->
+    <aside id="columna-izquierda" aria-label="Herramientas, fecha y ayuda">
       <section id="busqueda">
-        <h2>buscar</h2>
-        <form id="form-busqueda">
-          <div class="busqueda-tipos" role="tablist" aria-label="Tipo de búsqueda">
-            <button type="button" id="busq-tipo-posteos" class="tab-busqueda activo" aria-selected="true">posteos</button>
-            <button type="button" id="busq-tipo-tablones" class="tab-busqueda" aria-selected="false">tablones</button>
-            <button type="button" id="busq-tipo-usuarios" class="tab-busqueda" aria-selected="false">usuarios</button>
-          </div>
-          <label for="q" id="label-busqueda">palabra clave:</label>
-          <div class="campo-busqueda-grupo">
-            <input type="text" id="q" name="q" placeholder="título, texto o autor..." autocomplete="off">
-            <button type="button" id="btn-limpiar-q" title="Limpiar búsqueda" aria-label="Limpiar búsqueda" hidden>×</button>
-          </div>
-          <button type="submit" class="btn-ancho">buscar</button>
-        </form>
+        <details id="details-busqueda">
+          <summary>buscar</summary>
+          <form id="form-busqueda">
+            <div class="busqueda-tipos" role="tablist" aria-label="Tipo de búsqueda">
+              <button type="button" id="busq-tipo-posteos" class="tab-busqueda activo" aria-selected="true">posteos</button>
+              <button type="button" id="busq-tipo-tablones" class="tab-busqueda" aria-selected="false">tablón</button>
+              <button type="button" id="busq-tipo-usuarios" class="tab-busqueda" aria-selected="false">usuario</button>
+            </div>
+            <div class="campo-busqueda-grupo">
+              <input type="text" id="q" name="q" placeholder="título, texto o autor..." autocomplete="off" aria-label="Palabra clave">
+              <button type="button" id="btn-limpiar-q" title="Limpiar búsqueda" aria-label="Limpiar búsqueda" hidden>×</button>
+            </div>
+            <button type="submit" class="btn-ancho">buscar</button>
+          </form>
+        </details>
       </section>
 
       <section id="calendario">
@@ -61,39 +62,29 @@
         </p>
       </section>
 
-      <!-- Navegación principal debajo del calendario -->
-      <section id="menu-lateral" aria-label="Navegación principal">
-        <h2>navegación</h2>
-        <nav id="nav-principal">
-          <a href="#amigos" id="nav-amigos">amigos</a>
-          <a href="#chats" id="nav-chats">chats</a>
-          <a href="#admin-db" id="nav-admin-db" hidden>base de datos</a>
-        </nav>
-      </section>
-
-      <!-- Apartado de ayuda con preguntas frecuentes debajo de navegación -->
+      <!-- Apartado de ayuda con preguntas frecuentes -->
       <section id="ayuda-lateral" aria-label="Ayuda y preguntas frecuentes">
         <h2>ayuda</h2>
         <div class="ayuda-lista">
           <details class="faq-item">
             <summary>¿qué son los tablones?</summary>
-            <p>son categorías temáticas creadas por usuarios con cuenta verificada (máximo 3 por día) para agrupar publicaciones sobre un mismo tema.</p>
+            <p>categorías temáticas creadas por usuarios con cuenta verificada (máximo 3 por día) para agrupar publicaciones sobre un mismo tema.</p>
           </details>
           <details class="faq-item">
             <summary>¿qué es un blog?</summary>
-            <p>es un artículo o crónica personal donde solo el autor puede seguir agregando partes abajo como un hilo, y decide si permite comentarios al final.</p>
+            <p>un hilo continuo donde solo el autor agrega nuevas partes abajo, eligiendo si permite comentarios al final.</p>
           </details>
           <details class="faq-item">
-            <summary>¿necesito cuenta para participar?</summary>
-            <p>no, puedes publicar posts, blogs y responder como invitado; pero para crear tablones, tener perfil, avatar, banner y guardar tu historial necesitas una cuenta verificada.</p>
+            <summary>¿necesito cuenta?</summary>
+            <p>no para publicar o comentar como invitado; con cuenta verificada puedes crear tablones, tener perfil, avatar y banner.</p>
           </details>
           <details class="faq-item">
-            <summary>¿cómo funcionan los seguidores y amigos?</summary>
-            <p>puedes seguir a cualquier usuario desde sus publicaciones, su perfil o el buscador; cuando esa persona te sigue de vuelta, se convierten en amigos y se desbloquea el chat privado.</p>
+            <summary>¿cómo funcionan amigos y chats?</summary>
+            <p>sigue a cualquier usuario; cuando te siga de vuelta serán amigos y se habilitará el chat privado.</p>
           </details>
           <details class="faq-item">
             <summary>¿cómo funciona la privacidad?</summary>
-            <p>en "tu sesión" puedes bloquear nuevos seguidores o poner tu cuenta en privado para que solo tus amigos mutuos vean lo que publicas.</p>
+            <p>en "tu sesión" puedes bloquear nuevos seguidores o hacer tu cuenta privada para que solo tus amigos vean lo que publicas.</p>
           </details>
         </div>
       </section>
@@ -106,11 +97,11 @@
       <section id="vista-chats" hidden aria-label="Chats con amigos">
         <div class="barra-superior-vista">
           <a href="#" id="volver-desde-chats">&lt; volver al foro</a>
-          <a href="#amigos">[ ver amigos y seguidores ]</a>
+          <a href="#amigos">amigos</a>
         </div>
 
         <div class="panel-centro-caja">
-          <h2>chats activos con amigos</h2>
+          <h2>chats</h2>
           <div class="chats-bandeja-cuerpo">
             <div id="mp-contactos"></div>
           </div>
@@ -119,21 +110,21 @@
         <div id="mp-chat-box" hidden>
           <h2 id="mp-chat-titulo">chat</h2>
           <div class="mp-chat-acciones-top">
-            <a href="#" id="mp-eliminar-contacto" class="btn-borrar">[ dejar de seguir ]</a>
-            <a href="#" id="mp-cerrar-chat">[ cerrar conversación ]</a>
+            <a href="#" id="mp-eliminar-contacto" class="btn-borrar">dejar de seguir</a>
+            <a href="#" id="mp-cerrar-chat">cerrar conversación</a>
           </div>
           <div id="mp-chat-mensajes" aria-live="polite"></div>
           <form id="form-mp-enviar">
             <div id="mp-preview-box" class="mp-preview" hidden>
               <img id="mp-preview-thumb" src="" alt="Vista previa">
               <span id="mp-preview-nombre"></span>
-              <a href="#" id="mp-quitar-imagen" class="btn-borrar">[ quitar ]</a>
+              <a href="#" id="mp-quitar-imagen" class="btn-borrar">quitar</a>
             </div>
-            <textarea id="mp-input" maxlength="500" rows="2" placeholder="escribe un mensaje (enter para enviar, shift+enter salto de línea)..." aria-label="Mensaje de chat"></textarea>
+            <textarea id="mp-input" maxlength="500" rows="2" placeholder="escribe un mensaje..." aria-label="Mensaje de chat"></textarea>
             <div class="mp-form-pie">
               <div class="mp-form-izq">
                 <input type="file" id="mp-imagen" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
-                <a href="#" id="mp-btn-imagen">[ + imagen ]</a>
+                <a href="#" id="mp-btn-imagen">+ imagen</a>
                 <span id="mp-contador">0 / 500</span>
               </div>
               <button type="submit" id="mp-btn-enviar">enviar</button>
@@ -146,25 +137,25 @@
       <section id="vista-amigos" hidden aria-label="Mis amigos y seguidores">
         <div class="barra-superior-vista">
           <a href="#" id="volver-desde-amigos">&lt; volver al foro</a>
-          <a href="#chats">[ abrir chats ]</a>
+          <a href="#chats">chats</a>
         </div>
 
         <div class="panel-centro-caja">
-          <h2>tus amigos (seguimiento mutuo)</h2>
+          <h2>amigos</h2>
           <div class="amigos-cuerpo">
             <div id="lista-mis-amigos"></div>
           </div>
         </div>
 
         <div id="caja-seguidores-pendientes" class="panel-centro-caja" hidden>
-          <h2>te siguen (seguir de vuelta para ser amigos)</h2>
+          <h2>te siguen</h2>
           <div class="amigos-cuerpo">
             <div id="lista-seguidores-vuelta"></div>
           </div>
         </div>
 
         <div id="caja-siguiendo" class="panel-centro-caja" hidden>
-          <h2>siguiendo (esperando seguimiento de vuelta)</h2>
+          <h2>siguiendo</h2>
           <div class="amigos-cuerpo">
             <div id="lista-siguiendo"></div>
           </div>
@@ -190,7 +181,7 @@
             <div class="perfil-datos">
               <div class="perfil-nombre-fila">
                 <h2 id="perfil-username">@usuario</h2>
-                <span id="perfil-badge-estado" class="badge-cuenta">cuenta verificada</span>
+                <span id="perfil-badge-estado" class="badge-cuenta" hidden></span>
               </div>
               <p id="perfil-fecha-registro" class="post-meta"></p>
               <p id="perfil-bio" class="contenido"></p>
@@ -200,28 +191,28 @@
           </div>
         </div>
 
-        <!-- Formulario desplegable para editar perfil propio (nombre, avatar, marco, banner, bio y clave) -->
+        <!-- Formulario desplegable para editar perfil propio -->
         <div id="perfil-editor-box" class="panel-centro-caja" hidden>
-          <h2>editar mi perfil</h2>
+          <h2>editar perfil</h2>
           <form id="form-editar-perfil">
-            <label>nombre en el perfil (puedes usar cualquier carácter, máx. 30):
+            <label>nombre:
               <input type="text" id="edit-username" name="username" maxlength="30" required>
             </label>
 
-            <label>biografía / estado (máx. 300 caracteres):
-              <textarea id="edit-bio" name="bio" rows="3" maxlength="300" placeholder="cuéntale algo a la comunidad..."></textarea>
+            <label>biografía:
+              <textarea id="edit-bio" name="bio" rows="3" maxlength="300"></textarea>
             </label>
 
             <div class="form-fila-doble">
               <div class="campo-archivo">
-                <label for="edit-avatar">foto de perfil (PNG transparente, JPG, GIF, máx. 5 mb):</label>
+                <label for="edit-avatar">foto de perfil:</label>
                 <input type="file" id="edit-avatar" name="avatar" accept="image/png,image/jpeg,image/webp,image/gif">
-                <label class="check-inline"><input type="checkbox" id="edit-sin-marco"> quitar marco y fondo blanco de mi foto de perfil (estilo PNG)</label>
+                <label class="check-inline"><input type="checkbox" id="edit-sin-marco"> sin marco (PNG transparente)</label>
                 <label class="check-inline"><input type="checkbox" id="edit-quitar-avatar"> quitar foto actual</label>
               </div>
 
               <div class="campo-archivo">
-                <label for="edit-banner">imagen de banner (máx. 5 mb):</label>
+                <label for="edit-banner">banner:</label>
                 <input type="file" id="edit-banner" name="banner" accept="image/png,image/jpeg,image/webp,image/gif">
                 <label class="check-inline"><input type="checkbox" id="edit-quitar-banner"> quitar banner actual</label>
               </div>
@@ -229,7 +220,7 @@
 
             <div class="form-acciones-pie">
               <button type="button" id="btn-cancelar-perfil" class="btn-secundario">cancelar</button>
-              <button type="submit" id="btn-guardar-perfil">guardar cambios</button>
+              <button type="submit" id="btn-guardar-perfil">guardar</button>
             </div>
           </form>
 
@@ -237,7 +228,7 @@
 
           <!-- Cambio de contraseña dentro de editar perfil -->
           <form id="form-cambiar-password" class="subform-password">
-            <p class="sub-titulo">cambiar contraseña de la cuenta</p>
+            <p class="sub-titulo">cambiar contraseña</p>
             <div class="form-fila-doble">
               <label>contraseña actual:
                 <input type="password" id="pass-actual" maxlength="30" placeholder="••••••••" autocomplete="current-password">
@@ -250,7 +241,7 @@
               <input type="password" id="pass-nueva-confirm" maxlength="30" placeholder="••••••••" autocomplete="new-password">
             </label>
             <div class="acceso-botones">
-              <a href="#acceso" id="link-recuperar-desde-perfil">[ ¿olvidaste tu contraseña? recuperar por correo ]</a>
+              <a href="#acceso" id="link-recuperar-desde-perfil">recuperar contraseña por correo</a>
               <button type="submit" id="btn-cambiar-password" class="btn-secundario">actualizar contraseña</button>
             </div>
           </form>
@@ -258,13 +249,13 @@
 
         <!-- Tablones creados por este usuario -->
         <div id="perfil-tableros-box" class="panel-centro-caja" hidden>
-          <h2>tablones creados</h2>
+          <h2>tablones</h2>
           <div id="perfil-lista-tableros" class="perfil-lista-cuerpo"></div>
         </div>
 
         <!-- Publicaciones creadas por este usuario -->
         <div class="panel-centro-caja">
-          <h2 id="perfil-posts-titulo">publicaciones</h2>
+          <h2 id="perfil-posts-titulo">posteos</h2>
           <div id="perfil-lista-posts" class="perfil-lista-cuerpo"></div>
         </div>
       </section>
@@ -273,16 +264,12 @@
       <section id="vista-acceso" hidden aria-label="Cuenta de usuario">
         <div class="barra-superior-vista">
           <a href="#" id="volver-desde-acceso">&lt; volver al foro</a>
-          <span class="vista-etiqueta">acceso y recuperación</span>
+          <span class="vista-etiqueta">cuenta</span>
         </div>
 
         <div class="panel-centro-caja">
-          <h2>identidad en daithona</h2>
+          <h2>acceso</h2>
           <div class="acceso-cuerpo">
-            <p class="acceso-intro">
-              puedes navegar y publicar libremente como <strong>invitado</strong>, o crear una cuenta permanente verificada para crear tablones, poner foto de perfil PNG, banner y tener tu propia página.
-            </p>
-
             <div class="acceso-tabs" role="tablist">
               <button type="button" id="tab-auth-login" class="tab-creacion activo" role="tab" aria-selected="true">iniciar sesión</button>
               <button type="button" id="tab-auth-registro" class="tab-creacion" role="tab" aria-selected="false">crear cuenta</button>
@@ -292,19 +279,19 @@
             <form id="form-auth">
               <input type="hidden" id="auth-modo" value="login">
 
-              <label id="campo-auth-username"><span id="label-auth-username">nombre de usuario o correo *</span>:
+              <label id="campo-auth-username"><span id="label-auth-username">usuario o correo *</span>:
                 <input type="text" id="auth-username" maxlength="120" required autocomplete="username">
               </label>
 
               <div id="campo-auth-email" hidden>
-                <label for="auth-email">correo electrónico asociado *:</label>
+                <label for="auth-email">correo *:</label>
                 <div class="auth-email-fila">
                   <input type="email" id="auth-email" maxlength="120" autocomplete="email">
                   <button type="button" id="btn-enviar-codigo" class="btn-secundario">enviar código</button>
                 </div>
               </div>
 
-              <label id="campo-auth-codigo" hidden>código de verificación de 6 dígitos *:
+              <label id="campo-auth-codigo" hidden>código (6 dígitos) *:
                 <input type="text" id="auth-codigo" maxlength="6" inputmode="numeric" autocomplete="one-time-code">
               </label>
 
@@ -317,12 +304,12 @@
               </label>
 
               <p id="link-olvide-clave-wrap" class="auth-olvide-wrap">
-                <a href="#" id="btn-ir-recuperar">[ ¿olvidaste tu contraseña? recupérala con tu correo ]</a>
+                <a href="#" id="btn-ir-recuperar">¿olvidaste tu contraseña?</a>
               </p>
 
               <div class="acceso-botones">
                 <button type="button" id="btn-seguir-invitado" class="btn-secundario">continuar como invitado</button>
-                <button type="submit" id="btn-auth-submit">entrar a mi cuenta</button>
+                <button type="submit" id="btn-auth-submit">entrar</button>
               </div>
             </form>
           </div>
@@ -333,7 +320,7 @@
       <section id="vista-admin-db" hidden aria-label="Base de datos de administración">
         <div class="barra-superior-vista">
           <a href="#" id="volver-desde-admin-db">&lt; volver al foro</a>
-          <span class="vista-etiqueta">administración · base de datos</span>
+          <span class="vista-etiqueta">base de datos</span>
         </div>
 
         <div class="panel-centro-caja">
@@ -379,7 +366,7 @@
             <div id="campo-opciones-bitacora" class="bitacora-opcion-box" hidden>
               <label class="check-inline">
                 <input type="checkbox" id="bitacora-permite-comentarios" checked>
-                permitir que otros usuarios comenten al final de este blog
+                permitir comentarios al final de este blog
               </label>
             </div>
 
@@ -393,11 +380,11 @@
             </label>
 
             <div class="campo-archivo">
-              <label for="thumbnail">imagen adjunta (opcional, PNG, JPG, GIF, máx. 5 mb):</label>
+              <label for="thumbnail">imagen (opcional, máx. 5 mb):</label>
               <input type="file" id="thumbnail" name="thumbnail" accept="image/png,image/jpeg,image/webp,image/gif">
               <div id="crear-preview-box" class="form-preview" hidden>
                 <img id="crear-preview-img" src="" alt="Vista previa de imagen">
-                <a href="#" id="crear-quitar-img" class="btn-borrar">[ quitar imagen ]</a>
+                <a href="#" id="crear-quitar-img" class="btn-borrar">quitar imagen</a>
               </div>
             </div>
 
@@ -411,7 +398,7 @@
       <!-- 4. Indicador de filtro activo -->
       <div id="filtro" hidden role="status">
         <span id="filtro-texto"></span>
-        <a href="#" id="quitar-filtro">[ × quitar filtros ]</a>
+        <a href="#" id="quitar-filtro">× quitar filtros</a>
       </div>
 
       <!-- 5. Feed principal de publicaciones / resultados de búsqueda -->
@@ -427,7 +414,7 @@
       <section id="hilo" hidden aria-label="Hilo de discusión">
         <div class="barra-superior-vista">
           <a href="#" id="volver">&lt; volver al listado</a>
-          <a href="#responder" id="ir-a-responder">[ bajar a responder ]</a>
+          <a href="#responder" id="ir-a-responder">bajar a responder</a>
         </div>
 
         <div id="hilo-post"></div>
@@ -437,19 +424,19 @@
 
         <!-- Formulario exclusivo del autor para continuar su blog -->
         <details id="continuar-bitacora" hidden open>
-          <summary>[ + agregar continuación a este blog ]</summary>
+          <summary>+ agregar continuación a este blog</summary>
           <form id="form-continuar-bitacora">
-            <label>nueva parte / actualización (máx. 5000 caracteres):
-              <textarea id="b-contenido" name="contenido" rows="4" maxlength="5000" placeholder="continúa narrando la historia o noticia..."></textarea>
+            <label>nueva parte (máx. 5000 caracteres):
+              <textarea id="b-contenido" name="contenido" rows="4" maxlength="5000" placeholder="continúa escribiendo..."></textarea>
               <span class="campo-ayuda" id="b-contador">0 / 5000</span>
             </label>
 
             <div class="campo-archivo">
-              <label for="b-imagen">imagen para esta entrega (opcional, máx. 5 mb):</label>
+              <label for="b-imagen">imagen (opcional, máx. 5 mb):</label>
               <input type="file" id="b-imagen" name="imagen" accept="image/png,image/jpeg,image/webp,image/gif">
               <div id="b-preview-box" class="form-preview" hidden>
                 <img id="b-preview-img" src="" alt="Vista previa de entrega">
-                <a href="#" id="b-quitar-img" class="btn-borrar">[ quitar imagen ]</a>
+                <a href="#" id="b-quitar-img" class="btn-borrar">quitar imagen</a>
               </div>
             </div>
 
@@ -460,8 +447,8 @@
         </details>
 
         <!-- Separador y zona de comentarios de lectores -->
-        <div id="zona-comentarios-titulo" class="sub-titulo" hidden>comentarios de los lectores</div>
-        <p id="aviso-comentarios-cerrados" class="vacio" hidden>el autor desactivó los comentarios en este blog.</p>
+        <div id="zona-comentarios-titulo" class="sub-titulo" hidden>comentarios</div>
+        <p id="aviso-comentarios-cerrados" class="vacio" hidden>comentarios desactivados.</p>
 
         <div id="hilo-respuestas"></div>
 
@@ -470,7 +457,7 @@
           <form id="form-responder">
             <p id="responder-a" hidden>
               <span id="responder-a-texto"></span>
-              <a href="#" id="cancelar-respuesta">[ × cancelar ]</a>
+              <a href="#" id="cancelar-respuesta">× cancelar</a>
             </p>
 
             <label id="campo-nombre-responder">nombre (opcional):
@@ -482,11 +469,11 @@
             </label>
 
             <div class="campo-archivo">
-              <label for="r-imagen">imagen (opcional, PNG, JPG, GIF, máx. 5 mb):</label>
+              <label for="r-imagen">imagen (opcional, máx. 5 mb):</label>
               <input type="file" id="r-imagen" name="imagen" accept="image/png,image/jpeg,image/webp,image/gif">
               <div id="r-preview-box" class="form-preview" hidden>
                 <img id="r-preview-img" src="" alt="Vista previa de respuesta">
-                <a href="#" id="r-quitar-img" class="btn-borrar">[ quitar imagen ]</a>
+                <a href="#" id="r-quitar-img" class="btn-borrar">quitar imagen</a>
               </div>
             </div>
 
@@ -499,7 +486,7 @@
 
     </main>
 
-    <!-- ========== DERECHA: TABLONES + SESIÓN + PRIVACIDAD ========== -->
+    <!-- ========== DERECHA: TABLONES + SESIÓN + ACCESOS ========== -->
     <aside id="columna-derecha" aria-label="Tablones y sesión">
       <section id="tableros">
         <h2>tablones</h2>
@@ -519,32 +506,32 @@
             <span>modo: <strong>invitado</strong></span>
           </div>
           <div class="sesion-cuenta-acciones">
-            <a href="#acceso" class="btn-sesion-cuenta">[ entrar / crear cuenta ]</a>
+            <a href="#acceso" class="btn-sesion-cuenta">entrar / crear cuenta</a>
           </div>
         </div>
 
         <div class="sesion-fila">
           <span>tu id: <strong id="mi-id-texto">•••••</strong></span>
-          <a href="#" id="toggle-ver-id">[ ver ]</a>
+          <a href="#" id="toggle-ver-id">ver</a>
         </div>
 
         <div class="sesion-fila">
           <span id="estado-solicitudes-texto">permitir seguidores: sí</span>
-          <a href="#" id="toggle-solicitudes">[ bloquear ]</a>
+          <a href="#" id="toggle-solicitudes">bloquear</a>
         </div>
 
         <div class="sesion-fila" id="fila-cuenta-privada">
           <span id="estado-privada-texto">cuenta: pública</span>
-          <a href="#" id="toggle-cuenta-privada">[ privar ]</a>
-        </div>
-
-        <!-- Visible únicamente cuando inicias sesión con tu cuenta administradora -->
-        <div id="sesion-admin-zona" class="sesion-admin-zona" hidden>
-          <p id="estado-admin">
-            <strong>modo admin activo</strong> · <a href="#admin-db">[ base de datos ]</a>
-          </p>
+          <a href="#" id="toggle-cuenta-privada">privar</a>
         </div>
       </section>
+
+      <!-- Accesos directos a la derecha debajo de tu sesión (sin cuadro de navegación) -->
+      <nav id="accesos-derecha" aria-label="Accesos directos">
+        <a href="#amigos" id="nav-amigos">amigos</a>
+        <a href="#chats" id="nav-chats">chats</a>
+        <a href="#admin-db" id="nav-admin-db" hidden>base de datos</a>
+      </nav>
     </aside>
 
   </div>
@@ -552,11 +539,11 @@
   <!-- Visor rápido de imágenes ampliadas (Lightbox) -->
   <div id="lightbox" hidden role="dialog" aria-modal="true" aria-label="Imagen ampliada">
     <div class="lightbox-contenido">
-      <button type="button" id="lightbox-cerrar" aria-label="Cerrar imagen">[ × cerrar ]</button>
+      <button type="button" id="lightbox-cerrar" aria-label="Cerrar imagen">× cerrar</button>
       <img id="lightbox-img" src="" alt="Imagen ampliada">
     </div>
   </div>
 
-  <script src="app.js?v=18"></script>
+  <script src="app.js?v=19"></script>
 </body>
 </html>
