@@ -537,23 +537,40 @@
   /* ---------- Metadatos compactos ---------- */
   function meta(item, no) {
     var autorNodo;
+    var hijosMeta = [];
+
     if (item.autor_username) {
+      var avatarNodo;
+      if (item.autor_avatar) {
+        avatarNodo = el('img', {
+          src: item.autor_avatar,
+          alt: item.autor_username,
+          clase: 'meta-avatar' + (item.sin_marco_avatar ? ' sin-marco' : '')
+        });
+      } else {
+        avatarNodo = el('span', {
+          clase: 'meta-avatar-fallback',
+          texto: item.autor_username.slice(0, 1).toUpperCase()
+        });
+      }
+
       autorNodo = el('a', {
         href: '#perfil-' + encodeURIComponent(item.autor_username),
         clase: 'enlace-perfil-autor',
         title: 'Ver perfil de @' + item.autor_username
-      }, [el('strong', { texto: '@' + item.autor_username })]);
+      }, [avatarNodo, el('strong', { texto: '@' + item.autor_username })]);
+
+      hijosMeta.push(autorNodo);
     } else {
-      autorNodo = el('strong', { texto: item.nombre });
+      hijosMeta.push(el('span', { clase: 'meta-avatar-fallback invitado', texto: '?' }));
+      hijosMeta.push(el('strong', { texto: item.nombre }));
     }
 
-    return el('p', { clase: 'post-meta' }, [
-      'por ',
-      autorNodo,
-      ' · ',
-      el('span', { texto: formatoHora(item.fecha), title: formatoFechaCompleta(item.fecha) }),
-      ' · no.' + no
-    ]);
+    hijosMeta.push(' · ');
+    hijosMeta.push(el('span', { texto: formatoHora(item.fecha), title: formatoFechaCompleta(item.fecha) }));
+    hijosMeta.push(' · no.' + no);
+
+    return el('p', { clase: 'post-meta post-meta-autor' }, hijosMeta);
   }
 
   /* ---------- Renderizado Principal ---------- */
@@ -717,7 +734,7 @@
         $('estado-privada-texto').textContent = estado.cuentaPrivada
           ? 'cuenta: privada'
           : 'cuenta: pública';
-        $('toggle-cuenta-privada').textContent = estado.cuentaPrivada ? 'hacer pública' : 'privar';
+        $('toggle-cuenta-privada').textContent = estado.cuentaPrivada ? 'hacer pública' : 'hacer privada';
       }
     }
 
@@ -2249,140 +2266,25 @@
       if ($('r-preview-img')) $('r-preview-img').src = '';
     } else if (prefijo === 'b') {
       if ($('b-imagen')) $('b-imagen').value = '';
-      if ($('b-preview-box')) $('b-preview-box').hidden = true;
-      if ($('b-preview-img')) $('b-preview-img').src = '';
-    }
-  }
-
-  function cambiarModoCreacion(tipo) {
-    var esTablero = tipo === 'tablero';
-    var esBitacora = tipo === 'bitacora';
-    $('input-tipo').value = tipo;
-
-    $('tab-tipo-post').className = 'tab-creacion' + (tipo === 'post' ? ' activo' : '');
-    $('tab-tipo-post').setAttribute('aria-selected', String(tipo === 'post'));
-    $('tab-tipo-bitacora').className = 'tab-creacion' + (esBitacora ? ' activo' : '');
-    $('tab-tipo-bitacora').setAttribute('aria-selected', String(esBitacora));
-    $('tab-tipo-tablero').className = 'tab-creacion' + (esTablero ? ' activo' : '');
-    $('tab-tipo-tablero').setAttribute('aria-selected', String(esTablero));
-
-    if ($('campo-opciones-bitacora')) {
-      $('campo-opciones-bitacora').hidden = !esBitacora;
-    }
-
-    $('label-titulo').textContent = esTablero
-      ? 'nombre del tablón *'
-      : esBitacora
-        ? 'título del blog *'
-        : 'título del post *';
-    $('titulo').placeholder = esTablero
-      ? 'ej: música, arte, videojuegos...'
-      : esBitacora
-        ? 'título del blog...'
-        : 'escribe un título claro...';
-    $('label-contenido').textContent = esTablero
-      ? 'descripción del tablón *'
-      : esBitacora
-        ? 'primera parte *'
-        : 'contenido *';
-    $('contenido').maxLength = esTablero ? 2000 : 5000;
-    $('contenido').placeholder = esTablero
-      ? '¿de qué trata este tablón?'
-      : esBitacora
-        ? 'escribe la primera parte...'
-        : 'escribe aquí tu mensaje...';
-    $('btn-publicar').textContent = esTablero
-      ? 'crear tablón'
-      : esBitacora
-        ? 'publicar blog'
-        : 'publicar post';
-    $('crear-contador').textContent = $('contenido').value.length + ' / ' + $('contenido').maxLength;
-    $('titulo').setCustomValidity('');
-  }
-
-  /* ---------- Registro de Eventos ---------- */
-  window.addEventListener('hashchange', function () {
-    estado.pagina = 1;
-    render();
-  });
-
-  document.addEventListener('keydown', function (e) {
-    if (e.key === 'Escape' && $('lightbox') && !$('lightbox').hidden) {
-      cerrarLightbox();
-    }
-  });
-
-  if ($('lightbox')) {
-    $('lightbox-cerrar').addEventListener('click', cerrarLightbox);
-    $('lightbox').addEventListener('click', function (e) {
-      if (e.target === $('lightbox')) cerrarLightbox();
-    });
-  }
-
-  $('logo').addEventListener('click', function (e) {
-    e.preventDefault();
-    limpiarFiltros();
-    ir('');
-  });
-
-  if ($('volver-desde-amigos')) {
-    $('volver-desde-amigos').addEventListener('click', function (e) {
-      e.preventDefault();
-      ir('');
-    });
-  }
-
-  if ($('volver-desde-perfil')) {
-    $('volver-desde-perfil').addEventListener('click', function (e) {
-      e.preventDefault();
-      ir('');
-    });
-  }
-
-  if ($('volver-desde-acceso')) {
-    $('volver-desde-acceso').addEventListener('click', function (e) {
-      e.preventDefault();
-      ir('');
-    });
-  }
-
-  if ($('volver-desde-admin-db')) {
-    $('volver-desde-admin-db').addEventListener('click', function (e) {
-      e.preventDefault();
-      ir('');
-    });
-  }
-
-  if ($('tab-db-usuarios')) {
-    $('tab-db-usuarios').addEventListener('click', function () {
-      estado.adminDbTab = 'usuarios';
-      renderContenidoAdminDB();
-    });
-  }
-  if ($('tab-db-tableros')) {
-    $('tab-db-tableros').addEventListener('click', function () {
-      estado.adminDbTab = 'tableros';
-      renderContenidoAdminDB();
-    });
-  }
-  if ($('tab-db-posts')) {
-    $('tab-db-posts').addEventListener('click', function () {
-      estado.adminDbTab = 'posts';
-      renderContenidoAdminDB();
-    });
-  }
-  if ($('admin-db-buscar')) {
-    $('admin-db-buscar').addEventListener('input', function () {
-      estado.adminDbFiltro = $('admin-db-buscar').value.trim();
-      renderContenidoAdminDB();
-    });
-  }
-
-  // Pestañas y envío de Login / Registro
+  // Pestañas y envío de Login / Registro / Restablecer Contraseña
   var timerReenvioCodigo = null;
+  var timerReenvioReset = null;
+
+  function mostrarFormularioReset(mostrar) {
+    if ($('form-auth')) $('form-auth').hidden = mostrar;
+    if ($('form-reset-password')) $('form-reset-password').hidden = !mostrar;
+    if (mostrar && $('reset-email')) {
+      var posibleMail = $('auth-username') ? $('auth-username').value.trim() : '';
+      if (posibleMail.indexOf('@') > 0 && !$('reset-email').value) {
+        $('reset-email').value = posibleMail;
+      }
+      $('reset-email').focus();
+    }
+  }
 
   function cambiarTabAuth(modo) {
     var esReg = modo === 'registro';
+    mostrarFormularioReset(false);
     $('auth-modo').value = modo;
 
     $('tab-auth-login').className = 'tab-creacion' + (modo === 'login' ? ' activo' : '');
@@ -2401,6 +2303,10 @@
     $('campo-auth-codigo').hidden = !esReg;
     $('campo-auth-password-confirm').hidden = !esReg;
 
+    if ($('zona-link-reset')) {
+      $('zona-link-reset').hidden = esReg;
+    }
+
     $('auth-email').required = esReg;
     $('auth-codigo').required = esReg;
     $('auth-password-confirm').required = esReg;
@@ -2415,6 +2321,117 @@
   }
   if ($('tab-auth-registro')) {
     $('tab-auth-registro').addEventListener('click', function () { cambiarTabAuth('registro'); });
+  }
+  if ($('btn-abrir-reset')) {
+    $('btn-abrir-reset').addEventListener('click', function (e) {
+      e.preventDefault();
+      if ($('auth-modo').value !== 'login') return;
+      mostrarFormularioReset(true);
+    });
+  }
+  if ($('btn-cancelar-reset')) {
+    $('btn-cancelar-reset').addEventListener('click', function () {
+      mostrarFormularioReset(false);
+    });
+  }
+  if ($('btn-enviar-codigo-reset')) {
+    $('btn-enviar-codigo-reset').addEventListener('click', async function () {
+      var email = $('reset-email').value.trim();
+      if (!email) {
+        mostrarAviso($('vista-acceso'), 'escribe el correo asociado a tu cuenta.', true);
+        $('reset-email').focus();
+        return;
+      }
+
+      var btn = $('btn-enviar-codigo-reset');
+      btn.disabled = true;
+      btn.textContent = 'enviando...';
+
+      try {
+        var res = await fetch('/api/auth/enviar-codigo-reset', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: email })
+        });
+        var data = await res.json();
+        if (!res.ok) {
+          mostrarAviso($('vista-acceso'), data.error || 'no se pudo enviar el código.', true);
+          btn.disabled = false;
+          btn.textContent = 'enviar código';
+          return;
+        }
+
+        mostrarAviso($('vista-acceso'), data.mensaje || 'código enviado a tu correo.', false);
+        $('reset-codigo').focus();
+
+        var segs = 45;
+        if (timerReenvioReset) clearInterval(timerReenvioReset);
+        btn.textContent = 'reenviar (' + segs + 's)';
+        timerReenvioReset = setInterval(function () {
+          segs--;
+          if (segs <= 0) {
+            clearInterval(timerReenvioReset);
+            timerReenvioReset = null;
+            btn.disabled = false;
+            btn.textContent = 'enviar código';
+          } else {
+            btn.textContent = 'reenviar (' + segs + 's)';
+          }
+        }, 1000);
+      } catch (err) {
+        mostrarAviso($('vista-acceso'), 'error de red al enviar el código.', true);
+        btn.disabled = false;
+        btn.textContent = 'enviar código';
+      }
+    });
+  }
+  if ($('form-reset-password')) {
+    $('form-reset-password').addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var email = $('reset-email').value.trim();
+      var codigo = $('reset-codigo').value.trim();
+      var nuevaPassword = $('reset-password').value;
+      var confirmarPassword = $('reset-password-confirm').value;
+
+      if (!email || !codigo || !nuevaPassword) return;
+      if (nuevaPassword !== confirmarPassword) {
+        mostrarAviso($('vista-acceso'), 'las contraseñas no coinciden.', true);
+        $('reset-password-confirm').focus();
+        return;
+      }
+
+      var btn = $('btn-reset-submit');
+      btn.disabled = true;
+      btn.textContent = 'guardando...';
+
+      try {
+        var res = await fetch('/api/auth/restablecer-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email,
+            codigo: codigo,
+            nuevaPassword: nuevaPassword,
+            confirmarPassword: confirmarPassword
+          })
+        });
+        var data = await res.json();
+        if (!res.ok) {
+          mostrarAviso($('vista-acceso'), data.error || 'no se pudo restablecer la contraseña.', true);
+          return;
+        }
+
+        $('form-reset-password').reset();
+        cambiarTabAuth('login');
+        $('auth-username').value = email;
+        mostrarAviso($('vista-acceso'), data.mensaje || 'contraseña restablecida.', false);
+      } catch (err) {
+        mostrarAviso($('vista-acceso'), 'error de red al restablecer contraseña.', true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'guardar contraseña';
+      }
+    });
   }
   if ($('btn-seguir-invitado')) {
     $('btn-seguir-invitado').addEventListener('click', function () {
