@@ -1,5 +1,5 @@
 /* =====================================================
-   DAITHONA - app.js (v2.6 Completo)
+   DAITHONA - app.js (v2.7 Completo)
    Navegación bajo calendario, buscador de usuarios para
    agregar amigos, chats, privacidad y roles de
    administrador y moderador.
@@ -262,18 +262,6 @@
     if ($('campo-nombre-responder')) {
       $('campo-nombre-responder').hidden = Boolean(c);
     }
-    if ($('nav-cuenta')) {
-      var r = ruta();
-      if (c) {
-        $('nav-cuenta').href = '#perfil-' + encodeURIComponent(c.username);
-        $('nav-cuenta').textContent = '@' + c.username;
-        $('nav-cuenta').className = (r.vista === 'perfil' && r.username && r.username.toLowerCase() === c.username.toLowerCase()) ? 'activo' : '';
-      } else {
-        $('nav-cuenta').href = '#acceso';
-        $('nav-cuenta').textContent = 'cuenta';
-        $('nav-cuenta').className = r.vista === 'acceso' ? 'activo' : '';
-      }
-    }
   }
 
   /* ---------- Enrutamiento por Hash ---------- */
@@ -450,20 +438,11 @@
   function meta(item, no) {
     var autorNodo;
     if (item.autor_username) {
-      var hijosAutor = [];
-      if (item.autor_avatar) {
-        hijosAutor.push(el('img', {
-          src: item.autor_avatar,
-          alt: '',
-          clase: 'mini-avatar-meta'
-        }));
-      }
-      hijosAutor.push(el('strong', { texto: '@' + item.autor_username }));
       autorNodo = el('a', {
         href: '#perfil-' + encodeURIComponent(item.autor_username),
         clase: 'enlace-perfil-autor',
         title: 'Ver perfil de @' + item.autor_username
-      }, hijosAutor);
+      }, [el('strong', { texto: '@' + item.autor_username })]);
     } else {
       autorNodo = el('strong', { texto: item.nombre });
     }
