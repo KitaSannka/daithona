@@ -1,9 +1,9 @@
 /* =====================================================
-   DAITHONA - app.js (v3.5 Completo)
-   - Buscador desplegable corregido (posteos / tablón / usuario)
-   - Sin enlace redundante "chats": todo se gestiona desde "amigos",
-     abriendo el chat directamente al tocar "chatear" en un amigo
-   - Foto de perfil sin marco respeta el cuadrado normal
+   DAITHONA - app.js (v3.6 Completo)
+   - Sin bordes blancos ni letras rojas (tonos celestes/blanquecinos)
+   - Sin "recuperar contraseña por correo"
+   - Función de seguidores integrada a "cuenta privada" (acepta/rechaza
+     solicitudes de seguimiento en "amigos")
    ===================================================== */
 (function () {
   'use strict';
@@ -44,10 +44,10 @@
     miId: null,
     cuenta: null,
     verMiId: false,
-    ocultarSolicitudes: false,
     cuentaPrivada: false,
     chatActivo: null,
     chatTitulo: '',
+    solicitudesPendientes: [],
     amigos: [],
     seguidoresSolo: [],
     siguiendoSolo: [],
@@ -149,9 +149,9 @@
     p.style.margin = '8px 12px';
     p.style.borderRadius = '3px';
     p.style.fontSize = '11px';
-    p.style.background = esError ? 'rgba(232, 69, 139, 0.16)' : 'rgba(255, 255, 255, 0.92)';
-    p.style.border = esError ? '1px solid #e8458b' : '1px solid #2f8de4';
-    p.style.color = esError ? '#a61453' : '#13355e';
+    p.style.background = esError ? 'rgba(220, 242, 255, 0.96)' : 'rgba(244, 250, 255, 0.95)';
+    p.style.border = esError ? '1px solid #4aa4f2' : '1px solid #7abdf2';
+    p.style.color = esError ? '#1d6ec2' : '#2563a6';
     contenedor.prepend(p);
     setTimeout(function () {
       if (p.parentNode) p.remove();
@@ -229,8 +229,8 @@
       var json = await res.json();
       estado.miId = json.miId;
       estado.cuenta = json.cuenta || null;
-      estado.ocultarSolicitudes = Boolean(json.ocultarSolicitudes);
       estado.cuentaPrivada = Boolean(json.cuentaPrivada);
+      estado.solicitudesPendientes = json.solicitudesPendientes || [];
       estado.amigos = json.amigos || json.contactos || [];
       estado.seguidoresSolo = json.seguidoresSolo || [];
       estado.siguiendoSolo = json.siguiendoSolo || [];
@@ -272,8 +272,8 @@
         renderVistaAmigos();
       }
       if ($('nav-amigos')) {
-        var nuevosSeg = estado.seguidoresSolo.length;
-        $('nav-amigos').textContent = nuevosSeg > 0 ? 'amigos (' + nuevosSeg + ')' : 'amigos';
+        var avisos = estado.solicitudesPendientes.length + estado.seguidoresSolo.length;
+        $('nav-amigos').textContent = avisos > 0 ? 'amigos (' + avisos + ')' : 'amigos';
       }
     } catch (e) {}
   }
@@ -453,6 +453,22 @@
     }
   }
 
+  async function responderSolicitudSeguimiento(solicitudId, accion) {
+    try {
+      var res = await fetch('/api/seguimientos/solicitudes/' + solicitudId + '/responder', {
+        method: 'POST',
+        headers: headersAuth({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ accion: accion })
+      });
+      var data = await res.json();
+      mostrarAviso($('centro'), data.mensaje || data.error, !res.ok);
+      await cargarBandejaMP();
+      await cargarDatosDesdeServidor(true);
+    } catch (e) {
+      mostrarAviso($('centro'), 'error al procesar la solicitud.', true);
+    }
+  }
+
   async function dejarDeSeguirUsuario(otroId) {
     try {
       var res = await fetch('/api/seguimientos/' + otroId, {
@@ -482,6 +498,9 @@
     }
     if (item.estado_relacion === 'siguiendo') {
       return el('span', { clase: 'post-meta', texto: 'siguiendo' });
+    }
+    if (item.estado_relacion === 'pendiente') {
+      return el('span', { clase: 'post-meta', texto: 'solicitud enviada' });
     }
     if (item.puede_seguir) {
       var textoBtn = item.estado_relacion === 'te_sigue' ? '+ seguir de vuelta' : '+ seguir';
@@ -552,8 +571,8 @@
     var enListado = !enAmigos && !enPerfil && !enAcceso && !enAdminDb && !enHilo;
 
     if ($('nav-amigos')) {
-      var nuevosSeg = estado.seguidoresSolo.length;
-      $('nav-amigos').textContent = nuevosSeg > 0 ? 'amigos (' + nuevosSeg + ')' : 'amigos';
+      var avisos = estado.solicitudesPendientes.length + estado.seguidoresSolo.length;
+      $('nav-amigos').textContent = avisos > 0 ? 'amigos (' + avisos + ')' : 'amigos';
       $('nav-amigos').className = enAmigos ? 'activo' : '';
     }
     if ($('nav-admin-db')) {
@@ -692,20 +711,13 @@
       $('toggle-ver-id').textContent = estado.verMiId ? 'ocultar' : 'ver';
     }
 
-    if ($('estado-solicitudes-texto') && $('toggle-solicitudes')) {
-      $('estado-solicitudes-texto').textContent = estado.ocultarSolicitudes
-        ? 'permitir seguidores: no'
-        : 'permitir seguidores: sí';
-      $('toggle-solicitudes').textContent = estado.ocultarSolicitudes ? 'permitir' : 'bloquear';
-    }
-
     if ($('fila-cuenta-privada')) {
       $('fila-cuenta-privada').hidden = !Boolean(estado.cuenta);
       if ($('estado-privada-texto') && $('toggle-cuenta-privada')) {
         $('estado-privada-texto').textContent = estado.cuentaPrivada
           ? 'cuenta: privada'
           : 'cuenta: pública';
-        $('toggle-cuenta-privada').textContent = estado.cuentaPrivada ? 'hacer pública' : 'hacer privada';
+        $('toggle-cuenta-privada').textContent = estado.cuentaPrivada ? 'hacer pública' : 'privar';
       }
     }
 
@@ -786,6 +798,16 @@
         dejarDeSeguirUsuario(u.user_id);
       });
       accionEl = btnUnf2;
+    } else if (u.estado_relacion === 'pendiente') {
+      var btnCancel = el('a', { href: '#', clase: 'btn-borrar', texto: 'cancelar solicitud' });
+      btnCancel.addEventListener('click', function (e) {
+        e.preventDefault();
+        dejarDeSeguirUsuario(u.user_id);
+      });
+      accionEl = el('div', { clase: 'post-pie-acciones' }, [
+        el('span', { clase: 'post-meta', texto: 'pendiente' }),
+        btnCancel
+      ]);
     } else if (u.estado_relacion === 'te_sigue') {
       var btnBack = el('a', { href: '#', clase: 'btn-conectar', texto: '+ seguir de vuelta' });
       btnBack.addEventListener('click', function (e) {
@@ -794,14 +816,18 @@
       });
       accionEl = btnBack;
     } else if (u.puede_seguir) {
-      var btnFollow = el('a', { href: '#', clase: 'btn-conectar', texto: '+ seguir' });
+      var btnFollow = el('a', {
+        href: '#',
+        clase: 'btn-conectar',
+        texto: u.cuenta_privada ? '+ solicitar seguir' : '+ seguir'
+      });
       btnFollow.addEventListener('click', function (e) {
         e.preventDefault();
         seguirUsuario({ tipo: 'perfil', username: u.username, userId: u.user_id });
       });
       accionEl = btnFollow;
     } else {
-      accionEl = el('span', { clase: 'post-meta', texto: 'no admite seguidores' });
+      accionEl = el('span', { clase: 'post-meta', texto: 'cuenta privada' });
     }
 
     return el('div', { clase: 'usuario-card-item' }, [
@@ -810,8 +836,10 @@
     ]);
   }
 
-  /* ---------- Vista de Amigos, Seguimientos y Chat Integrado (#amigos) ---------- */
+  /* ---------- Vista de Amigos, Solicitudes de Seguimiento y Chat Integrado (#amigos) ---------- */
   function renderVistaAmigos() {
+    var solBox = $('caja-solicitudes-seguimiento');
+    var solDiv = $('lista-solicitudes-seguimiento');
     var amigosDiv = $('lista-mis-amigos');
     var segVueltaBox = $('caja-seguidores-pendientes');
     var segVueltaDiv = $('lista-seguidores-vuelta');
@@ -819,6 +847,48 @@
     var siguiendoDiv = $('lista-siguiendo');
     if (!amigosDiv) return;
 
+    // 1. Solicitudes pendientes de aprobación (para cuenta privada)
+    if (solBox && solDiv) {
+      solDiv.innerHTML = '';
+      solBox.hidden = estado.solicitudesPendientes.length === 0;
+      estado.solicitudesPendientes.forEach(function (s) {
+        var av = s.avatar
+          ? el('img', {
+              src: s.avatar,
+              alt: s.etiqueta,
+              clase: 'sesion-avatar' + (s.sin_marco_avatar ? ' sin-marco' : '')
+            })
+          : el('span', { clase: 'sesion-avatar-fallback', texto: (s.username || s.etiqueta).slice(0, 1).toUpperCase() });
+
+        var nombreNodo = s.username
+          ? el('a', { href: '#perfil-' + encodeURIComponent(s.username), clase: 'sesion-username', texto: '@' + s.username })
+          : el('strong', { texto: s.etiqueta });
+
+        var info = el('div', { clase: 'usuario-card-info' }, [
+          el('div', {}, [nombreNodo]),
+          s.bio ? el('p', { clase: 'usuario-card-bio', texto: s.bio }) : null
+        ]);
+
+        var btnAceptar = el('a', { href: '#', clase: 'btn-conectar', texto: 'aceptar' });
+        btnAceptar.addEventListener('click', function (e) {
+          e.preventDefault();
+          responderSolicitudSeguimiento(s.id, 'aceptar');
+        });
+
+        var btnRechazar = el('a', { href: '#', clase: 'btn-borrar', texto: 'rechazar' });
+        btnRechazar.addEventListener('click', function (e) {
+          e.preventDefault();
+          responderSolicitudSeguimiento(s.id, 'rechazar');
+        });
+
+        solDiv.appendChild(el('div', { clase: 'usuario-card-item' }, [
+          el('div', { clase: 'usuario-card-izq' }, [av, info]),
+          el('div', { clase: 'post-pie-acciones' }, [btnAceptar, btnRechazar])
+        ]));
+      });
+    }
+
+    // 2. Amigos mutuos (con botón "chatear")
     amigosDiv.innerHTML = '';
     if (!estado.amigos.length) {
       amigosDiv.appendChild(el('p', {
@@ -871,6 +941,7 @@
       });
     }
 
+    // 3. Seguidores aceptados a los que aún no sigues de vuelta
     if (segVueltaBox && segVueltaDiv) {
       segVueltaDiv.innerHTML = '';
       segVueltaBox.hidden = estado.seguidoresSolo.length === 0;
@@ -905,6 +976,7 @@
       });
     }
 
+    // 4. Usuarios a los que sigues (incluye solicitudes pendientes a cuentas privadas)
     if (siguiendoBox && siguiendoDiv) {
       siguiendoDiv.innerHTML = '';
       siguiendoBox.hidden = estado.siguiendoSolo.length === 0;
@@ -921,12 +993,21 @@
           ? el('a', { href: '#perfil-' + encodeURIComponent(s.username), clase: 'sesion-username', texto: '@' + s.username })
           : el('strong', { texto: s.etiqueta });
 
+        var cabLinea = [nombreNodo];
+        if (s.pendiente) {
+          cabLinea.push(el('span', { clase: 'post-meta', texto: ' · solicitud pendiente' }));
+        }
+
         var info = el('div', { clase: 'usuario-card-info' }, [
-          el('div', {}, [nombreNodo]),
+          el('div', {}, cabLinea),
           s.bio ? el('p', { clase: 'usuario-card-bio', texto: s.bio }) : null
         ]);
 
-        var btnDejar = el('a', { href: '#', clase: 'btn-borrar', texto: 'dejar de seguir' });
+        var btnDejar = el('a', {
+          href: '#',
+          clase: 'btn-borrar',
+          texto: s.pendiente ? 'cancelar solicitud' : 'dejar de seguir'
+        });
         btnDejar.addEventListener('click', function (e) {
           e.preventDefault();
           dejarDeSeguirUsuario(s.otro_id);
@@ -1113,8 +1194,20 @@
         dejarDeSeguirUsuario(p.user_id);
       });
       accEl.appendChild(btnUnf);
+    } else if (p.estado_relacion === 'pendiente') {
+      accEl.appendChild(el('span', { clase: 'post-meta', texto: 'solicitud pendiente' }));
+      var btnCancelSol = el('a', { href: '#', clase: 'btn-borrar', texto: 'cancelar solicitud' });
+      btnCancelSol.addEventListener('click', function (e) {
+        e.preventDefault();
+        dejarDeSeguirUsuario(p.user_id);
+      });
+      accEl.appendChild(btnCancelSol);
     } else if (p.puede_seguir) {
-      var lblSeg = p.estado_relacion === 'te_sigue' ? '+ seguir de vuelta' : '+ seguir';
+      var lblSeg = p.estado_relacion === 'te_sigue'
+        ? '+ seguir de vuelta'
+        : p.cuenta_privada
+          ? '+ solicitar seguir'
+          : '+ seguir';
       var btnSeg = el('a', { href: '#', clase: 'btn-conectar', texto: lblSeg });
       btnSeg.addEventListener('click', function (e) {
         e.preventDefault();
@@ -1141,7 +1234,7 @@
       : 'posteos (' + posts.length + ')';
     postsDiv.innerHTML = '';
     if (p.contenido_oculto) {
-      postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'solo amigos mutuos.' }));
+      postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'solo seguidores aceptados.' }));
     } else if (!posts.length) {
       postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'sin posteos.' }));
     } else {
@@ -1960,7 +2053,7 @@
           el('div', { texto: 'registro: ' + formatoFechaCompleta(u.creado_en) }),
           el('div', { texto: 'última conexión: ' + (u.ultima_conexion ? formatoFechaCompleta(u.ultima_conexion) : formatoFechaCompleta(u.creado_en)) }),
           el('div', { texto: 'inicios de sesión: ' + (u.total_inicios_sesion || 1) + ' (' + (u.sesiones_activas || 0) + ' activas)' }),
-          el('div', { texto: 'privacidad: ' + (u.cuenta_privada ? 'privada' : 'pública') + ' · seguidores: ' + (u.ocultar_mp ? 'no' : 'sí') }),
+          el('div', { texto: 'privacidad: ' + (u.cuenta_privada ? 'privada' : 'pública') }),
           el('div', { texto: 'publicaciones: ' + u.total_posts + ' posts · ' + (u.total_blogs || 0) + ' blogs · ' + u.total_tableros + ' tablones' }),
           el('div', { texto: 'interacción: ' + u.total_respuestas + ' comentarios · ' + (u.total_amigos || 0) + ' amigos' }),
           el('div', { texto: 'chats: ' + (u.total_mps_enviados || 0) + ' enviados · ' + (u.total_mps_recibidos || 0) + ' recibidos' }),
@@ -2285,48 +2378,36 @@
     });
   }
 
-  // Pestañas y envío de Login / Registro / Recuperación de contraseña
+  // Pestañas y envío de Login / Registro
   var timerReenvioCodigo = null;
 
   function cambiarTabAuth(modo) {
     var esReg = modo === 'registro';
-    var esRec = modo === 'recuperar';
     $('auth-modo').value = modo;
 
     $('tab-auth-login').className = 'tab-creacion' + (modo === 'login' ? ' activo' : '');
     $('tab-auth-login').setAttribute('aria-selected', String(modo === 'login'));
     $('tab-auth-registro').className = 'tab-creacion' + (esReg ? ' activo' : '');
     $('tab-auth-registro').setAttribute('aria-selected', String(esReg));
-    if ($('tab-auth-recuperar')) {
-      $('tab-auth-recuperar').className = 'tab-creacion' + (esRec ? ' activo' : '');
-      $('tab-auth-recuperar').setAttribute('aria-selected', String(esRec));
-    }
 
-    $('campo-auth-username').hidden = esRec;
-    $('auth-username').required = !esRec;
+    $('campo-auth-username').hidden = false;
+    $('auth-username').required = true;
     $('label-auth-username').textContent = esReg
       ? 'nombre de usuario *'
       : 'usuario o correo *';
     $('auth-username').maxLength = esReg ? 30 : 120;
 
-    $('campo-auth-email').hidden = !(esReg || esRec);
-    $('campo-auth-codigo').hidden = !(esReg || esRec);
-    $('campo-auth-password-confirm').hidden = !(esReg || esRec);
+    $('campo-auth-email').hidden = !esReg;
+    $('campo-auth-codigo').hidden = !esReg;
+    $('campo-auth-password-confirm').hidden = !esReg;
 
-    $('auth-email').required = esReg || esRec;
-    $('auth-codigo').required = esReg || esRec;
-    $('auth-password-confirm').required = esReg || esRec;
+    $('auth-email').required = esReg;
+    $('auth-codigo').required = esReg;
+    $('auth-password-confirm').required = esReg;
 
-    $('label-auth-password').textContent = esRec ? 'nueva contraseña *' : 'contraseña *';
-    $('auth-password').setAttribute('autocomplete', (esReg || esRec) ? 'new-password' : 'current-password');
-    if ($('link-olvide-clave-wrap')) {
-      $('link-olvide-clave-wrap').hidden = modo !== 'login';
-    }
-    $('btn-auth-submit').textContent = esReg
-      ? 'crear cuenta'
-      : esRec
-        ? 'cambiar contraseña'
-        : 'entrar';
+    $('label-auth-password').textContent = 'contraseña *';
+    $('auth-password').setAttribute('autocomplete', esReg ? 'new-password' : 'current-password');
+    $('btn-auth-submit').textContent = esReg ? 'crear cuenta' : 'entrar';
   }
 
   if ($('tab-auth-login')) {
@@ -2334,26 +2415,6 @@
   }
   if ($('tab-auth-registro')) {
     $('tab-auth-registro').addEventListener('click', function () { cambiarTabAuth('registro'); });
-  }
-  if ($('tab-auth-recuperar')) {
-    $('tab-auth-recuperar').addEventListener('click', function () { cambiarTabAuth('recuperar'); });
-  }
-  if ($('btn-ir-recuperar')) {
-    $('btn-ir-recuperar').addEventListener('click', function (e) {
-      e.preventDefault();
-      cambiarTabAuth('recuperar');
-      if ($('auth-email')) $('auth-email').focus();
-    });
-  }
-  if ($('link-recuperar-desde-perfil')) {
-    $('link-recuperar-desde-perfil').addEventListener('click', function (e) {
-      e.preventDefault();
-      ir('acceso');
-      setTimeout(function () {
-        cambiarTabAuth('recuperar');
-        if ($('auth-email')) $('auth-email').focus();
-      }, 30);
-    });
   }
   if ($('btn-seguir-invitado')) {
     $('btn-seguir-invitado').addEventListener('click', function () {
@@ -2370,17 +2431,12 @@
         return;
       }
 
-      var modo = $('auth-modo').value;
-      var endpointCodigo = modo === 'recuperar'
-        ? '/api/auth/recuperar/enviar-codigo'
-        : '/api/auth/enviar-codigo';
-
       var btn = $('btn-enviar-codigo');
       btn.disabled = true;
       btn.textContent = 'enviando...';
 
       try {
-        var res = await fetch(endpointCodigo, {
+        var res = await fetch('/api/auth/enviar-codigo', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: email })
@@ -2424,56 +2480,6 @@
       var modo = $('auth-modo').value;
       var username = $('auth-username').value.trim();
       var password = $('auth-password').value;
-
-      if (modo === 'recuperar') {
-        var emailRec = $('auth-email').value.trim();
-        var codigoRec = $('auth-codigo').value.trim();
-        var confirmRec = $('auth-password-confirm').value;
-        if (!emailRec || !codigoRec || !password) return;
-        if (password !== confirmRec) {
-          mostrarAviso($('vista-acceso'), 'las contraseñas no coinciden.', true);
-          $('auth-password-confirm').focus();
-          return;
-        }
-
-        var btnRec = $('btn-auth-submit');
-        btnRec.disabled = true;
-        btnRec.textContent = 'actualizando...';
-
-        try {
-          var resRec = await fetch('/api/auth/recuperar/confirmar', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              email: emailRec,
-              codigo: codigoRec,
-              nuevaPassword: password,
-              confirmarPassword: confirmRec
-            })
-          });
-          var dataRec = await resRec.json();
-          if (!resRec.ok) {
-            mostrarAviso($('vista-acceso'), dataRec.error || 'no se pudo restablecer la contraseña.', true);
-            return;
-          }
-
-          sessionToken = dataRec.sessionToken;
-          localStorage.setItem('daithona_session_token', sessionToken);
-          estado.cuenta = dataRec.cuenta;
-          estado.adminDbData = null;
-          $('form-auth').reset();
-          cambiarTabAuth('login');
-          cerrarChatMP();
-          await cargarDatosDesdeServidor(false);
-          ir('perfil-' + encodeURIComponent(dataRec.cuenta.username));
-        } catch (errRec) {
-          mostrarAviso($('vista-acceso'), 'error de red al cambiar la contraseña.', true);
-        } finally {
-          btnRec.disabled = false;
-          btnRec.textContent = 'cambiar contraseña';
-        }
-        return;
-      }
 
       if (!username || !password) return;
 
@@ -2726,37 +2732,12 @@
     render();
   });
 
-  // Sesión y Privacidad
+  // Sesión y Cuenta Privada (incluye aprobación de seguidores)
   if ($('toggle-ver-id')) {
     $('toggle-ver-id').addEventListener('click', function (e) {
       e.preventDefault();
       estado.verMiId = !estado.verMiId;
       renderPanelUsuario(ruta());
-    });
-  }
-
-  if ($('toggle-solicitudes')) {
-    $('toggle-solicitudes').addEventListener('click', async function (e) {
-      e.preventDefault();
-      var nuevoEstado = !estado.ocultarSolicitudes;
-      try {
-        var res = await fetch('/api/usuario/privacidad', {
-          method: 'POST',
-          headers: headersAuth({ 'Content-Type': 'application/json' }),
-          body: JSON.stringify({ ocultarSolicitudes: nuevoEstado })
-        });
-        if (res.ok) {
-          estado.ocultarSolicitudes = nuevoEstado;
-          renderPanelUsuario(ruta());
-          mostrarAviso(
-            $('centro'),
-            nuevoEstado
-              ? 'seguidores bloqueados.'
-              : 'seguidores activados.',
-            false
-          );
-        }
-      } catch (err) {}
     });
   }
 
@@ -2773,10 +2754,11 @@
         if (res.ok) {
           estado.cuentaPrivada = nuevoPrivada;
           renderPanelUsuario(ruta());
+          await cargarBandejaMP();
           mostrarAviso(
             $('centro'),
             nuevoPrivada
-              ? 'cuenta privada.'
+              ? 'cuenta privada: ahora tú eliges qué seguidores aceptas.'
               : 'cuenta pública.',
             false
           );
