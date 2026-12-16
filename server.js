@@ -404,14 +404,14 @@ function esUsuarioAdmin(u) {
   if (ADMIN_USERNAME && u.username_lower && u.username_lower === ADMIN_USERNAME) return true;
   return false;
 }
-
-function esStaff(actor) {
-  return Boolean(actor && actor.esCuenta && (actor.esAdmin || actor.esModerador));
-}
-
-async function enviarCorreoVerificacion(emailDestino, codigo) {
-  const asunto = `Código de verificación de Daithona: ${codigo}`;
-  const texto = `Hola,\n\nTu código de verificación para crear tu cuenta en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`;
+async function enviarCorreoVerificacion(emailDestino, codigo, motivo) {
+  const esReset = motivo === 'reset';
+  const asunto = esReset
+    ? `Código para restablecer contraseña en Daithona: ${codigo}`
+    : `Código de verificación de Daithona: ${codigo}`;
+  const texto = esReset
+    ? `Hola,\n\nTu código para restablecer tu contraseña en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`
+    : `Hola,\n\nTu código de verificación para crear tu cuenta en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`;
 
   if (BREVO_API_KEY) {
     if (!esEmailValido(BREVO_FROM_EMAIL)) {
@@ -878,6 +878,132 @@ app.post('/api/auth/enviar-codigo', limitadorAuth, async (req, res) => {
   } catch (err) {
     console.error('Error al enviar código de verificación:', err);
     res.status(500).json({ error: 'Error al procesar el envío del código.' });
+  }
+});
+
+// Enviar código por correo para restablecer contraseña olvidada
+app.post('/api/auth/enviar-codigo-reset', limitadorAuth, async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim();
+    if (!esEmailValido(email)) {
+      return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+    }
+
+    const emailLower = email.toLowerCase();
+    const uRes = await pool.query(
+      'SELECT id FROM usuarios_registrados WHERE LOWER(email) = $1',
+      [emailLower]
+    );
+    if (uRes.rows.length === 0) {
+      return res.status(404).json({ error: 'No existe ninguna cuenta registrada con ese correo.' });
+    }
+
+    const claveReset = 'reset:' + emailLower;
+    const previo = await pool.query(
+      'SELECT enviado_en FROM codigos_verificacion WHERE email_lower = $1',
+      [claveReset]
+    );
+    const ahora = Date.now();
+    if (previo.rows[0] && (ahora - Number(previo.rows[0].enviado_en)) < 45 * 1000) {
+      return res.status(429).json({ error: 'Espera 45 segundos antes de pedir otro código.' });
+    }
+
+    const codigo = String(crypto.randomInt(100000, 1000000));
+    const codigoHash = hashearCodigo(claveReset, codigo);
+    const expiraEn = ahora + 15 * 60 * 1000;
+
+    await pool.query(
+      `INSERT INTO codigos_verificacion (email_lower, email_original, codigo_hash, expira_en, intentos, enviado_en)
+       VALUES ($1, $2, $3, $4, 0, $5)
+       ON CONFLICT (email_lower) DO UPDATE
+       SET email_original = $2, codigo_hash = $3, expira_en = $4, intentos = 0, enviado_en = $5`,
+      [claveReset, email, codigoHash, expiraEn, ahora]
+    );
+
+    const envio = await enviarCorreoVerificacion(email, codigo, 'reset');
+    if (!envio.ok) {
+      if (envio.sinConfigurar) {
+        return res.status(503).json({
+          error: 'El servidor aún no tiene configurada BREVO_API_KEY o RESEND_API_KEY en Render.'
+        });
+      }
+      return res.status(502).json({
+        error: envio.mensajeError || 'No se pudo enviar el correo. Verifica la dirección e intenta nuevamente.'
+      });
+    }
+
+    res.json({ ok: true, mensaje: 'Código enviado a tu correo. Revisa tu bandeja de entrada o spam.' });
+  } catch (err) {
+    console.error('Error al enviar código de restablecimiento:', err);
+    res.status(500).json({ error: 'Error al procesar el envío del código.' });
+  }
+});
+
+// Confirmar código del correo y guardar la nueva contraseña
+app.post('/api/auth/restablecer-password', limitadorAuth, async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim();
+    const codigo = String(req.body.codigo || '').trim();
+    const nuevaPassword = String(req.body.nuevaPassword || '');
+    const confirmarPassword = String(req.body.confirmarPassword || '');
+
+    if (!esEmailValido(email)) {
+      return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+    }
+    if (!/^\d{6}$/.test(codigo)) {
+      return res.status(400).json({ error: 'Ingresa el código de 6 dígitos enviado a tu correo.' });
+    }
+    if (nuevaPassword.length < 1 || nuevaPassword.length > 30) {
+      return res.status(400).json({ error: 'La nueva contraseña debe tener entre 1 y 30 caracteres.' });
+    }
+    if (nuevaPassword !== confirmarPassword) {
+      return res.status(400).json({ error: 'Las contraseñas no coinciden.' });
+    }
+
+    const emailLower = email.toLowerCase();
+    const claveReset = 'reset:' + emailLower;
+    const verifRes = await pool.query(
+      'SELECT * FROM codigos_verificacion WHERE email_lower = $1',
+      [claveReset]
+    );
+    const verif = verifRes.rows[0];
+    if (!verif) {
+      return res.status(400).json({ error: 'Primero solicita un código para tu correo.' });
+    }
+    if (Date.now() > Number(verif.expira_en)) {
+      await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [claveReset]);
+      return res.status(400).json({ error: 'El código venció. Solicita uno nuevo.' });
+    }
+    if (verif.intentos >= 5) {
+      await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [claveReset]);
+      return res.status(400).json({ error: 'Demasiados intentos fallidos. Solicita un código nuevo.' });
+    }
+    if (hashearCodigo(claveReset, codigo) !== verif.codigo_hash) {
+      await pool.query('UPDATE codigos_verificacion SET intentos = intentos + 1 WHERE email_lower = $1', [claveReset]);
+      return res.status(400).json({ error: 'El código de verificación es incorrecto.' });
+    }
+
+    const uRes = await pool.query(
+      'SELECT id, user_id, username FROM usuarios_registrados WHERE LOWER(email) = $1',
+      [emailLower]
+    );
+    const usuario = uRes.rows[0];
+    if (!usuario) {
+      return res.status(404).json({ error: 'No existe ninguna cuenta con ese correo.' });
+    }
+
+    const { salt, hash } = hashearPassword(nuevaPassword);
+    await pool.query(
+      'UPDATE usuarios_registrados SET password_hash = $1, password_salt = $2 WHERE id = $3',
+      [hash, salt, usuario.id]
+    );
+    await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [claveReset]);
+    await registrarAuditoria(req, { userId: usuario.user_id, username: usuario.username }, 'restablecer_password', `cuenta @${usuario.username}`);
+
+    res.json({ ok: true, mensaje: 'Contraseña restablecida correctamente. Ya puedes iniciar sesión.' });
+  } catch (err) {
+    console.error('Error al restablecer contraseña:', err);
+    res.status(500).json({ error: 'No se pudo restablecer la contraseña.' });
   }
 });
 
