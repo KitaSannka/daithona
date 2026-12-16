@@ -291,6 +291,10 @@
                 <input type="password" id="auth-password" maxlength="30" placeholder="••••••••" required autocomplete="current-password">
               </label>
 
+              <p id="zona-link-reset" class="acceso-reset-link-fila">
+                <a href="#" id="btn-abrir-reset">¿olvidaste tu contraseña?</a>
+              </p>
+
               <label id="campo-auth-password-confirm" hidden>confirmar contraseña *:
                 <input type="password" id="auth-password-confirm" maxlength="30" placeholder="••••••••" autocomplete="new-password">
               </label>
@@ -298,6 +302,36 @@
               <div class="acceso-botones">
                 <button type="button" id="btn-seguir-invitado" class="btn-secundario">continuar como invitado</button>
                 <button type="submit" id="btn-auth-submit">entrar</button>
+              </div>
+            </form>
+
+            <!-- Formulario de restablecimiento por código al mail (solo accesible desde iniciar sesión) -->
+            <form id="form-reset-password" hidden>
+              <p class="sub-titulo">restablecer contraseña</p>
+
+              <div id="campo-reset-email">
+                <label for="reset-email">correo de tu cuenta *:</label>
+                <div class="auth-email-fila">
+                  <input type="email" id="reset-email" maxlength="120" required autocomplete="email">
+                  <button type="button" id="btn-enviar-codigo-reset" class="btn-secundario">enviar código</button>
+                </div>
+              </div>
+
+              <label>código (6 dígitos) *:
+                <input type="text" id="reset-codigo" maxlength="6" inputmode="numeric" required autocomplete="one-time-code">
+              </label>
+
+              <label>nueva contraseña *:
+                <input type="password" id="reset-password" maxlength="30" placeholder="••••••••" required autocomplete="new-password">
+              </label>
+
+              <label>confirmar nueva contraseña *:
+                <input type="password" id="reset-password-confirm" maxlength="30" placeholder="••••••••" required autocomplete="new-password">
+              </label>
+
+              <div class="acceso-botones">
+                <button type="button" id="btn-cancelar-reset" class="btn-secundario">volver a iniciar sesión</button>
+                <button type="submit" id="btn-reset-submit">guardar contraseña</button>
               </div>
             </form>
           </div>
@@ -505,7 +539,7 @@
 
         <div class="sesion-fila" id="fila-cuenta-privada">
           <span id="estado-privada-texto">cuenta: pública</span>
-          <a href="#" id="toggle-cuenta-privada">privar</a>
+          <a href="#" id="toggle-cuenta-privada">hacer privada</a>
         </div>
       </section>
 
