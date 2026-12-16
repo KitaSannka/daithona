@@ -1,10 +1,10 @@
 /* =====================================================
-   DAITHONA - server.js (v3.0 Completo)
+   DAITHONA - server.js (v3.6 Completo)
    Backend permanente con PostgreSQL (Neon), cuentas
-   verificadas por correo (Brevo o Resend), sistema de
-   seguidores / seguimiento mutuo (amigos), recuperación
-   de contraseña por correo, tablones para usuarios
-   registrados (máx. 3/día) y roles de admin/moderador.
+   verificadas por correo (Brevo o Resend), cuenta privada
+   con aprobación de seguidores, sistema de amigos mutuos,
+   tablones para usuarios registrados (máx. 3/día) y roles
+   de admin/moderador.
    ===================================================== */
 
 const express = require('express');
@@ -76,20 +76,16 @@ const limitadorPublicar = crearRateLimiter(60 * 1000, 12, 'Estás publicando dem
 const limitadorMP = crearRateLimiter(30 * 1000, 25, 'Demasiados mensajes seguidos. Espera un momento.');
 const limitadorAuth = crearRateLimiter(60 * 1000, 10, 'Demasiados intentos. Espera 1 minuto.');
 
-// 3. Validación real de imágenes mediante Magic Bytes (soporte completo PNG, JPG, GIF, WEBP)
+// 3. Validación real de imágenes mediante Magic Bytes
 function detectarTipoImagenReal(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
-  // JPEG
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
-  // PNG (incluye PNG-8, PNG-24, PNG-32 con transparencia alfa y APNG)
   if (
     buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 &&
     buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a
   ) return 'image/png';
-  // GIF
   const header6 = buffer.subarray(0, 6).toString('ascii');
   if (header6 === 'GIF87a' || header6 === 'GIF89a') return 'image/gif';
-  // WEBP
   const riff = buffer.subarray(0, 4).toString('ascii');
   const webp = buffer.subarray(8, 12).toString('ascii');
   if (riff === 'RIFF' && webp === 'WEBP') return 'image/webp';
@@ -113,7 +109,7 @@ function archivoADataUrlSegura(file) {
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024 } // 5 MB para permitir PNG transparentes de buena calidad
+  limits: { fileSize: 5 * 1024 * 1024 }
 });
 
 // 4. Migraciones no destructivas de PostgreSQL
@@ -256,6 +252,7 @@ async function inicializarBD() {
       seguidor_id TEXT NOT NULL,
       seguidor_nombre TEXT NOT NULL,
       seguido_id TEXT NOT NULL,
+      estado TEXT NOT NULL DEFAULT 'aceptado',
       fecha TEXT NOT NULL,
       UNIQUE(seguidor_id, seguido_id)
     )
@@ -284,26 +281,27 @@ async function inicializarBD() {
   await pool.query(`ALTER TABLE sesiones_cuenta ADD COLUMN IF NOT EXISTS ip TEXT`);
   await pool.query(`ALTER TABLE sesiones_cuenta ADD COLUMN IF NOT EXISTS user_agent TEXT`);
   await pool.query(`ALTER TABLE usuarios_privacidad ADD COLUMN IF NOT EXISTS cuenta_privada BOOLEAN NOT NULL DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE seguimientos ADD COLUMN IF NOT EXISTS estado TEXT NOT NULL DEFAULT 'aceptado'`);
   await pool.query(`ALTER TABLE tableros ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS autor_username TEXT`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'post'`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS permite_comentarios BOOLEAN NOT NULL DEFAULT TRUE`);
   await pool.query(`ALTER TABLE respuestas ADD COLUMN IF NOT EXISTS autor_username TEXT`);
 
-  // Migrar amistades/solicitudes previas al nuevo sistema de seguimientos sin perder nada
+  // Migrar amistades/solicitudes previas al sistema de seguimientos
   const segCountRes = await pool.query('SELECT COUNT(*)::int AS total FROM seguimientos');
   if (segCountRes.rows[0].total === 0) {
     const prevSol = await pool.query('SELECT de_id, de_nombre, para_id, estado, fecha FROM solicitudes');
     for (const s of prevSol.rows) {
       await pool.query(
-        `INSERT INTO seguimientos (seguidor_id, seguidor_nombre, seguido_id, fecha)
-         VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+        `INSERT INTO seguimientos (seguidor_id, seguidor_nombre, seguido_id, estado, fecha)
+         VALUES ($1, $2, $3, 'aceptado', $4) ON CONFLICT DO NOTHING`,
         [s.de_id, s.de_nombre || 'usuario', s.para_id, s.fecha]
       );
       if (s.estado === 'aceptada') {
         await pool.query(
-          `INSERT INTO seguimientos (seguidor_id, seguidor_nombre, seguido_id, fecha)
-           VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+          `INSERT INTO seguimientos (seguidor_id, seguidor_nombre, seguido_id, estado, fecha)
+           VALUES ($1, $2, $3, 'aceptado', $4) ON CONFLICT DO NOTHING`,
           [s.para_id, 'usuario', s.de_id, s.fecha]
         );
       }
@@ -411,14 +409,9 @@ function esStaff(actor) {
   return Boolean(actor && actor.esCuenta && (actor.esAdmin || actor.esModerador));
 }
 
-async function enviarCorreoVerificacion(emailDestino, codigo, motivo) {
-  const esRecuperacion = motivo === 'recuperacion';
-  const asunto = esRecuperacion
-    ? `Código para restablecer tu contraseña en Daithona: ${codigo}`
-    : `Código de verificación de Daithona: ${codigo}`;
-  const texto = esRecuperacion
-    ? `Hola,\n\nTu código para cambiar o recuperar tu contraseña en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`
-    : `Hola,\n\nTu código de verificación para crear tu cuenta en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`;
+async function enviarCorreoVerificacion(emailDestino, codigo) {
+  const asunto = `Código de verificación de Daithona: ${codigo}`;
+  const texto = `Hola,\n\nTu código de verificación para crear tu cuenta en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`;
 
   if (BREVO_API_KEY) {
     if (!esEmailValido(BREVO_FROM_EMAIL)) {
@@ -494,7 +487,7 @@ async function enviarCorreoVerificacion(emailDestino, codigo, motivo) {
     return { ok: true };
   }
 
-  console.log(`[DAITHONA VERIFICACIÓN] Código (${motivo || 'registro'}) para ${emailDestino}: ${codigo}`);
+  console.log(`[DAITHONA VERIFICACIÓN] Código para ${emailDestino}: ${codigo}`);
   return { ok: false, sinConfigurar: true };
 }
 
@@ -557,34 +550,46 @@ async function resolverActor(req) {
   };
 }
 
-// Helper: relaciones de seguimiento de miId -> { siguiendoSet, seguidoresSet, amigosSet }
+// Helper: relaciones de seguimiento de miId (distingue aceptados y pendientes de aprobación)
 async function obtenerRelacionesSeguimiento(miId) {
   const siguiendoSet = new Set();
+  const siguiendoPendienteSet = new Set();
   const seguidoresSet = new Set();
+  const seguidoresPendienteSet = new Set();
   const amigosSet = new Set();
-  if (!miId) return { siguiendoSet, seguidoresSet, amigosSet };
+  if (!miId) {
+    return { siguiendoSet, siguiendoPendienteSet, seguidoresSet, seguidoresPendienteSet, amigosSet };
+  }
 
   const res = await pool.query(
-    `SELECT seguidor_id, seguido_id FROM seguimientos
+    `SELECT seguidor_id, seguido_id, estado FROM seguimientos
      WHERE seguidor_id = $1 OR seguido_id = $1`,
     [miId]
   );
   res.rows.forEach((r) => {
-    if (r.seguidor_id === miId) siguiendoSet.add(r.seguido_id);
-    if (r.seguido_id === miId) seguidoresSet.add(r.seguidor_id);
+    const est = r.estado || 'aceptado';
+    if (r.seguidor_id === miId) {
+      if (est === 'pendiente') siguiendoPendienteSet.add(r.seguido_id);
+      else siguiendoSet.add(r.seguido_id);
+    }
+    if (r.seguido_id === miId) {
+      if (est === 'pendiente') seguidoresPendienteSet.add(r.seguidor_id);
+      else seguidoresSet.add(r.seguidor_id);
+    }
   });
   siguiendoSet.forEach((id) => {
     if (seguidoresSet.has(id)) amigosSet.add(id);
   });
-  return { siguiendoSet, seguidoresSet, amigosSet };
+  return { siguiendoSet, siguiendoPendienteSet, seguidoresSet, seguidoresPendienteSet, amigosSet };
 }
 
 async function sonAmigosMutuos(idA, idB) {
   if (!idA || !idB || idA === idB) return false;
   const res = await pool.query(
     `SELECT COUNT(*)::int AS total FROM seguimientos
-     WHERE (seguidor_id = $1 AND seguido_id = $2)
-        OR (seguidor_id = $2 AND seguido_id = $1)`,
+     WHERE ((seguidor_id = $1 AND seguido_id = $2)
+        OR (seguidor_id = $2 AND seguido_id = $1))
+       AND estado = 'aceptado'`,
     [idA, idB]
   );
   return res.rows[0].total >= 2;
@@ -629,7 +634,6 @@ app.get('/api/admin/base-datos', async (req, res) => {
           u.ultima_ip,
           u.ultimo_user_agent,
           COALESCE(u.total_inicios_sesion, 1) AS total_inicios_sesion,
-          COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
           COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada,
           (SELECT COUNT(*)::int FROM posts po WHERE LOWER(po.autor_username) = u.username_lower AND po.tipo = 'post') AS total_posts,
           (SELECT COUNT(*)::int FROM posts po WHERE LOWER(po.autor_username) = u.username_lower AND po.tipo = 'bitacora') AS total_blogs,
@@ -637,7 +641,7 @@ app.get('/api/admin/base-datos', async (req, res) => {
           (SELECT COUNT(*)::int FROM respuestas re WHERE LOWER(re.autor_username) = u.username_lower) AS total_respuestas,
           (SELECT COUNT(*)::int FROM mensajes_privados mp WHERE mp.de_id = u.user_id) AS total_mps_enviados,
           (SELECT COUNT(*)::int FROM mensajes_privados mp WHERE mp.para_id = u.user_id) AS total_mps_recibidos,
-          (SELECT COUNT(*)::int FROM seguimientos s1 JOIN seguimientos s2 ON s1.seguidor_id = s2.seguido_id AND s1.seguido_id = s2.seguidor_id WHERE s1.seguidor_id = u.user_id) AS total_amigos,
+          (SELECT COUNT(*)::int FROM seguimientos s1 JOIN seguimientos s2 ON s1.seguidor_id = s2.seguido_id AND s1.seguido_id = s2.seguidor_id WHERE s1.seguidor_id = u.user_id AND s1.estado = 'aceptado' AND s2.estado = 'aceptado') AS total_amigos,
           (SELECT COUNT(*)::int FROM sesiones_cuenta sc WHERE sc.usuario_id = u.id) AS sesiones_activas
         FROM usuarios_registrados u
         LEFT JOIN usuarios_privacidad p ON p.user_id = u.user_id
@@ -673,8 +677,8 @@ app.get('/api/admin/base-datos', async (req, res) => {
           (SELECT COUNT(*)::int FROM bitacora_entregas) AS entregas_blog,
           (SELECT COUNT(*)::int FROM respuestas) AS respuestas,
           (SELECT COUNT(*)::int FROM mensajes_privados) AS mensajes_privados,
-          (SELECT COUNT(*)::int FROM seguimientos) AS seguimientos_totales,
-          (SELECT (COUNT(*)::int / 2) FROM seguimientos s1 JOIN seguimientos s2 ON s1.seguidor_id = s2.seguido_id AND s1.seguido_id = s2.seguidor_id) AS amistades_activas,
+          (SELECT COUNT(*)::int FROM seguimientos WHERE estado = 'aceptado') AS seguimientos_totales,
+          (SELECT (COUNT(*)::int / 2) FROM seguimientos s1 JOIN seguimientos s2 ON s1.seguidor_id = s2.seguido_id AND s1.seguido_id = s2.seguidor_id WHERE s1.estado = 'aceptado' AND s2.estado = 'aceptado') AS amistades_activas,
           (SELECT COUNT(*)::int FROM sesiones_cuenta) AS sesiones_activas,
           (SELECT COUNT(DISTINCT ip)::int FROM auditoria_actividad WHERE ip IS NOT NULL) AS ips_unicas
       `)
@@ -756,7 +760,7 @@ app.delete('/api/admin/usuarios/:id', async (req, res) => {
   }
 });
 
-// Buscador de usuarios registrados (usado por el buscador izquierdo en modo "usuarios")
+// Buscador de usuarios registrados
 app.get('/api/usuarios/buscar', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -767,7 +771,6 @@ app.get('/api/usuarios/buscar', async (req, res) => {
     if (q) {
       uRes = await pool.query(
         `SELECT u.username, u.user_id, u.avatar, u.sin_marco_avatar, u.bio, u.es_admin, u.es_moderador,
-                COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
                 COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada
          FROM usuarios_registrados u
          LEFT JOIN usuarios_privacidad p ON p.user_id = u.user_id
@@ -779,7 +782,6 @@ app.get('/api/usuarios/buscar', async (req, res) => {
     } else {
       uRes = await pool.query(
         `SELECT u.username, u.user_id, u.avatar, u.sin_marco_avatar, u.bio, u.es_admin, u.es_moderador,
-                COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
                 COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada
          FROM usuarios_registrados u
          LEFT JOIN usuarios_privacidad p ON p.user_id = u.user_id
@@ -788,7 +790,7 @@ app.get('/api/usuarios/buscar', async (req, res) => {
       );
     }
 
-    const { siguiendoSet, seguidoresSet, amigosSet } = await obtenerRelacionesSeguimiento(miId);
+    const { siguiendoSet, siguiendoPendienteSet, seguidoresSet, amigosSet } = await obtenerRelacionesSeguimiento(miId);
 
     const lista = uRes.rows
       .filter((u) => !miId || u.user_id !== miId)
@@ -796,7 +798,10 @@ app.get('/api/usuarios/buscar', async (req, res) => {
         let estadoRelacion = 'ninguna';
         if (amigosSet.has(u.user_id)) estadoRelacion = 'amigo';
         else if (siguiendoSet.has(u.user_id)) estadoRelacion = 'siguiendo';
+        else if (siguiendoPendienteSet.has(u.user_id)) estadoRelacion = 'pendiente';
         else if (seguidoresSet.has(u.user_id)) estadoRelacion = 'te_sigue';
+
+        const puedeVerBio = !u.cuenta_privada || siguiendoSet.has(u.user_id) || amigosSet.has(u.user_id);
 
         return {
           user_id: u.user_id,
@@ -805,10 +810,10 @@ app.get('/api/usuarios/buscar', async (req, res) => {
           sin_marco_avatar: Boolean(u.sin_marco_avatar),
           es_admin: Boolean(u.es_admin),
           es_moderador: Boolean(u.es_moderador),
-          bio: u.cuenta_privada && estadoRelacion !== 'amigo' ? '' : u.bio,
+          bio: puedeVerBio ? u.bio : '',
           cuenta_privada: Boolean(u.cuenta_privada),
           estado_relacion: estadoRelacion,
-          puede_seguir: !u.ocultar_mp || estadoRelacion === 'te_sigue' || estadoRelacion === 'siguiendo' || estadoRelacion === 'amigo'
+          puede_seguir: true
         };
       });
 
@@ -819,7 +824,7 @@ app.get('/api/usuarios/buscar', async (req, res) => {
   }
 });
 
-// 7. Autenticación: Registro, Login, Recuperación y Cambio de Contraseña
+// 7. Autenticación: Registro, Login y Cambio de Contraseña
 app.post('/api/auth/enviar-codigo', limitadorAuth, async (req, res) => {
   try {
     const email = String(req.body.email || '').trim();
@@ -857,7 +862,7 @@ app.post('/api/auth/enviar-codigo', limitadorAuth, async (req, res) => {
       [emailLower, email, codigoHash, expiraEn, ahora]
     );
 
-    const envio = await enviarCorreoVerificacion(email, codigo, 'registro');
+    const envio = await enviarCorreoVerificacion(email, codigo);
     if (!envio.ok) {
       if (envio.sinConfigurar) {
         return res.status(503).json({
@@ -873,153 +878,6 @@ app.post('/api/auth/enviar-codigo', limitadorAuth, async (req, res) => {
   } catch (err) {
     console.error('Error al enviar código de verificación:', err);
     res.status(500).json({ error: 'Error al procesar el envío del código.' });
-  }
-});
-
-// Enviar código al correo para recuperar o cambiar contraseña
-app.post('/api/auth/recuperar/enviar-codigo', limitadorAuth, async (req, res) => {
-  try {
-    const email = String(req.body.email || '').trim();
-    if (!esEmailValido(email)) {
-      return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
-    }
-
-    const emailLower = email.toLowerCase();
-    const uRes = await pool.query(
-      'SELECT id, username FROM usuarios_registrados WHERE LOWER(email) = $1',
-      [emailLower]
-    );
-    if (uRes.rows.length === 0) {
-      return res.status(404).json({ error: 'No existe ninguna cuenta asociada a ese correo electrónico.' });
-    }
-
-    const previo = await pool.query(
-      'SELECT enviado_en FROM codigos_verificacion WHERE email_lower = $1',
-      [emailLower]
-    );
-    const ahora = Date.now();
-    if (previo.rows[0] && (ahora - Number(previo.rows[0].enviado_en)) < 45 * 1000) {
-      return res.status(429).json({ error: 'Espera 45 segundos antes de pedir otro código.' });
-    }
-
-    const codigo = String(crypto.randomInt(100000, 1000000));
-    const codigoHash = hashearCodigo(emailLower, codigo);
-    const expiraEn = ahora + 15 * 60 * 1000;
-
-    await pool.query(
-      `INSERT INTO codigos_verificacion (email_lower, email_original, codigo_hash, expira_en, intentos, enviado_en)
-       VALUES ($1, $2, $3, $4, 0, $5)
-       ON CONFLICT (email_lower) DO UPDATE
-       SET email_original = $2, codigo_hash = $3, expira_en = $4, intentos = 0, enviado_en = $5`,
-      [emailLower, email, codigoHash, expiraEn, ahora]
-    );
-
-    const envio = await enviarCorreoVerificacion(email, codigo, 'recuperacion');
-    if (!envio.ok) {
-      if (envio.sinConfigurar) {
-        return res.status(503).json({
-          error: 'El servidor aún no tiene configurada BREVO_API_KEY o RESEND_API_KEY en Render.'
-        });
-      }
-      return res.status(502).json({
-        error: envio.mensajeError || 'No se pudo enviar el correo.'
-      });
-    }
-
-    res.json({ ok: true, mensaje: 'Código de recuperación enviado a tu correo.' });
-  } catch (err) {
-    console.error('Error al enviar código de recuperación:', err);
-    res.status(500).json({ error: 'Error al enviar el código de recuperación.' });
-  }
-});
-
-// Confirmar código de recuperación y guardar nueva contraseña
-app.post('/api/auth/recuperar/confirmar', limitadorAuth, async (req, res) => {
-  try {
-    const email = String(req.body.email || '').trim();
-    const codigo = String(req.body.codigo || '').trim();
-    const nuevaPassword = String(req.body.nuevaPassword || '');
-    const confirmarPassword = String(req.body.confirmarPassword || '');
-
-    if (!esEmailValido(email)) {
-      return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
-    }
-    if (!/^\d{6}$/.test(codigo)) {
-      return res.status(400).json({ error: 'Ingresa el código de 6 dígitos enviado a tu correo.' });
-    }
-    if (nuevaPassword.length < 1 || nuevaPassword.length > 30) {
-      return res.status(400).json({ error: 'La nueva contraseña debe tener entre 1 y 30 caracteres.' });
-    }
-    if (nuevaPassword !== confirmarPassword) {
-      return res.status(400).json({ error: 'Las contraseñas no coinciden.' });
-    }
-
-    const emailLower = email.toLowerCase();
-    const verifRes = await pool.query(
-      'SELECT * FROM codigos_verificacion WHERE email_lower = $1',
-      [emailLower]
-    );
-    const verif = verifRes.rows[0];
-    if (!verif) {
-      return res.status(400).json({ error: 'Primero solicita un código de verificación para tu correo.' });
-    }
-    if (Date.now() > Number(verif.expira_en)) {
-      await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [emailLower]);
-      return res.status(400).json({ error: 'El código venció. Solicita uno nuevo.' });
-    }
-    if (verif.intentos >= 5) {
-      await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [emailLower]);
-      return res.status(400).json({ error: 'Demasiados intentos fallidos. Solicita un código nuevo.' });
-    }
-    if (hashearCodigo(emailLower, codigo) !== verif.codigo_hash) {
-      await pool.query('UPDATE codigos_verificacion SET intentos = intentos + 1 WHERE email_lower = $1', [emailLower]);
-      return res.status(400).json({ error: 'El código de verificación es incorrecto.' });
-    }
-
-    const uRes = await pool.query(
-      'SELECT * FROM usuarios_registrados WHERE LOWER(email) = $1',
-      [emailLower]
-    );
-    const usuario = uRes.rows[0];
-    if (!usuario) {
-      return res.status(404).json({ error: 'No se encontró la cuenta asociada a ese correo.' });
-    }
-
-    const { salt, hash } = hashearPassword(nuevaPassword);
-    const ahoraIso = new Date().toISOString();
-    const metaReq = extraerMetadatosReq(req);
-
-    await pool.query(
-      'UPDATE usuarios_registrados SET password_hash = $1, password_salt = $2, ultima_conexion = $3, ultima_ip = $4, ultimo_user_agent = $5 WHERE id = $6',
-      [hash, salt, ahoraIso, metaReq.ip, metaReq.userAgent, usuario.id]
-    );
-    await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [emailLower]);
-
-    const sessionToken = 'sess_' + crypto.randomBytes(24).toString('hex');
-    await pool.query(
-      'INSERT INTO sesiones_cuenta (token, usuario_id, creado_en, ip, user_agent) VALUES ($1, $2, $3, $4, $5)',
-      [sessionToken, usuario.id, ahoraIso, metaReq.ip, metaReq.userAgent]
-    );
-    await registrarAuditoria(req, { userId: usuario.user_id, username: usuario.username }, 'recuperar_password', `cuenta @${usuario.username}`);
-
-    res.json({
-      ok: true,
-      sessionToken,
-      cuenta: {
-        username: usuario.username,
-        userId: usuario.user_id,
-        avatar: usuario.avatar,
-        banner: usuario.banner,
-        bio: usuario.bio,
-        creadoEn: usuario.creado_en,
-        esAdmin: esUsuarioAdmin(usuario),
-        esModerador: Boolean(usuario.es_moderador),
-        sinMarcoAvatar: Boolean(usuario.sin_marco_avatar)
-      }
-    });
-  } catch (err) {
-    console.error('Error al confirmar recuperación de contraseña:', err);
-    res.status(500).json({ error: 'No se pudo actualizar la contraseña.' });
   }
 });
 
@@ -1232,7 +1090,7 @@ app.post('/api/auth/logout', async (req, res) => {
   }
 });
 
-// Editar perfil: nombre (cualquier carácter), bio, avatar, banner, quitar marco de avatar
+// Editar perfil
 app.post(
   '/api/perfil/editar',
   limitadorPublicar,
@@ -1290,7 +1148,6 @@ app.post(
         [nuevoUsername, nuevoLower, nuevoAvatar, nuevoBanner, bio, sinMarcoAvatar, actor.cuentaId]
       );
 
-      // Actualizar en cascada todas las publicaciones, tablones y respuestas del usuario
       if (nuevoUsername !== actor.username) {
         await Promise.all([
           pool.query('UPDATE posts SET nombre = $1, autor_username = $1 WHERE autor_id = $2 OR LOWER(autor_username) = $3', [nuevoUsername, actor.userId, oldLower]),
@@ -1339,7 +1196,7 @@ app.get('/api/perfiles/:username', async (req, res) => {
     }
 
     const [privRes, rels, tabsRes, postsRes, respCountRes, segStatsRes] = await Promise.all([
-      pool.query('SELECT ocultar_mp, cuenta_privada FROM usuarios_privacidad WHERE user_id = $1', [perfil.user_id]),
+      pool.query('SELECT cuenta_privada FROM usuarios_privacidad WHERE user_id = $1', [perfil.user_id]),
       obtenerRelacionesSeguimiento(miId),
       pool.query(
         'SELECT no, titulo, descripcion, fecha FROM tableros WHERE LOWER(autor_username) = $1 ORDER BY no DESC',
@@ -1359,23 +1216,25 @@ app.get('/api/perfiles/:username', async (req, res) => {
       ),
       pool.query(
         `SELECT
-          (SELECT COUNT(*)::int FROM seguimientos WHERE seguido_id = $1) AS seguidores,
-          (SELECT COUNT(*)::int FROM seguimientos WHERE seguidor_id = $1) AS siguiendo`,
+          (SELECT COUNT(*)::int FROM seguimientos WHERE seguido_id = $1 AND estado = 'aceptado') AS seguidores,
+          (SELECT COUNT(*)::int FROM seguimientos WHERE seguidor_id = $1 AND estado = 'aceptado') AS siguiendo`,
         [perfil.user_id]
       )
     ]);
 
-    const ocultarMp = privRes.rows[0] ? Boolean(privRes.rows[0].ocultar_mp) : false;
     const cuentaPrivada = privRes.rows[0] ? Boolean(privRes.rows[0].cuenta_privada) : false;
     const esMio = Boolean(miId && perfil.user_id === miId);
     const esAmigo = rels.amigosSet.has(perfil.user_id);
     const loSigo = rels.siguiendoSet.has(perfil.user_id);
+    const solicitudPendiente = rels.siguiendoPendienteSet.has(perfil.user_id);
     const meSigue = rels.seguidoresSet.has(perfil.user_id);
-    const puedeVerContenido = esMio || soyAdmin || !cuentaPrivada || esAmigo;
+    // En cuenta privada: solo el dueño, el admin o los seguidores aceptados pueden ver el contenido
+    const puedeVerContenido = esMio || soyAdmin || !cuentaPrivada || loSigo || esAmigo;
 
     let estadoRelacion = 'ninguna';
     if (esAmigo) estadoRelacion = 'amigo';
     else if (loSigo) estadoRelacion = 'siguiendo';
+    else if (solicitudPendiente) estadoRelacion = 'pendiente';
     else if (meSigue) estadoRelacion = 'te_sigue';
 
     res.json({
@@ -1394,7 +1253,7 @@ app.get('/api/perfiles/:username', async (req, res) => {
         estado_relacion: estadoRelacion,
         cuenta_privada: cuentaPrivada,
         contenido_oculto: !puedeVerContenido,
-        puede_seguir: Boolean(!esMio && (!ocultarMp || meSigue || loSigo || esAmigo)),
+        puede_seguir: Boolean(!esMio),
         stats: {
           tableros: puedeVerContenido ? tabsRes.rows.length : 0,
           posts: puedeVerContenido ? postsRes.rows.length : 0,
@@ -1412,46 +1271,44 @@ app.get('/api/perfiles/:username', async (req, res) => {
   }
 });
 
+// Cambiar estado de Cuenta Privada (unifica el control de aprobación de seguidores)
 app.post('/api/usuario/privacidad', async (req, res) => {
   try {
     const actor = await resolverActor(req);
     if (!actor) return res.status(401).json({ error: 'Token de sesión inválido.' });
 
-    const actualRes = await pool.query(
-      'SELECT ocultar_mp, cuenta_privada FROM usuarios_privacidad WHERE user_id = $1',
-      [actor.userId]
-    );
-    const actual = actualRes.rows[0] || { ocultar_mp: false, cuenta_privada: false };
-
-    const ocultarSolicitudes = req.body.ocultarSolicitudes !== undefined
-      ? Boolean(req.body.ocultarSolicitudes)
-      : (req.body.ocultar !== undefined ? Boolean(req.body.ocultar) : Boolean(actual.ocultar_mp));
-
-    const cuentaPrivada = req.body.cuentaPrivada !== undefined
-      ? Boolean(req.body.cuentaPrivada)
-      : Boolean(actual.cuenta_privada);
+    const cuentaPrivada = Boolean(req.body.cuentaPrivada);
 
     await pool.query(
       `INSERT INTO usuarios_privacidad (user_id, ocultar_mp, cuenta_privada)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (user_id) DO UPDATE SET ocultar_mp = $2, cuenta_privada = $3`,
-      [actor.userId, ocultarSolicitudes, cuentaPrivada]
+       VALUES ($1, FALSE, $2)
+       ON CONFLICT (user_id) DO UPDATE SET ocultar_mp = FALSE, cuenta_privada = $2`,
+      [actor.userId, cuentaPrivada]
     );
-    res.json({ ok: true, ocultar_solicitudes: ocultarSolicitudes, cuenta_privada: cuentaPrivada });
+
+    // Si vuelve su cuenta pública, aceptar automáticamente cualquier solicitud pendiente
+    if (!cuentaPrivada) {
+      await pool.query(
+        `UPDATE seguimientos SET estado = 'aceptado' WHERE seguido_id = $1 AND estado = 'pendiente'`,
+        [actor.userId]
+      );
+    }
+
+    res.json({ ok: true, cuenta_privada: cuentaPrivada });
   } catch (err) {
     console.error('Error en privacidad:', err);
     res.status(500).json({ error: 'No se pudo actualizar la privacidad.' });
   }
 });
 
-// 8. Obtener datos públicos del foro (respetando cuentas privadas solo para amigos mutuos)
+// 8. Obtener datos públicos del foro (respetando cuentas privadas solo para seguidores aceptados)
 app.get('/api/datos', async (req, res) => {
   try {
     const actor = await resolverActor(req);
     const miId = actor ? actor.userId : null;
     const soyAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
     const [privRes, rels, usersRes, tabRes, postRes, respRes, entRes] = await Promise.all([
-      pool.query('SELECT user_id, ocultar_mp, cuenta_privada FROM usuarios_privacidad'),
+      pool.query('SELECT user_id, cuenta_privada FROM usuarios_privacidad'),
       obtenerRelacionesSeguimiento(miId),
       pool.query('SELECT username_lower, avatar, sin_marco_avatar FROM usuarios_registrados'),
       pool.query('SELECT no, titulo, descripcion, nombre, autor_id, autor_username, thumb, fecha FROM tableros ORDER BY no DESC'),
@@ -1460,10 +1317,8 @@ app.get('/api/datos', async (req, res) => {
       pool.query('SELECT no, post_no, contenido, imagen, fecha FROM bitacora_entregas ORDER BY no ASC')
     ]);
 
-    const ocultarMap = {};
     const privadaMap = {};
     privRes.rows.forEach((u) => {
-      if (u.ocultar_mp) ocultarMap[u.user_id] = true;
       if (u.cuenta_privada) privadaMap[u.user_id] = true;
     });
 
@@ -1471,19 +1326,21 @@ app.get('/api/datos', async (req, res) => {
       if (!privadaMap[autorId]) return true;
       if (soyAdmin) return true;
       if (miId && autorId === miId) return true;
-      return rels.amigosSet.has(autorId);
+      return rels.siguiendoSet.has(autorId) || rels.amigosSet.has(autorId);
     }
 
     function infoRelacionCon(autorId) {
       const esMio = Boolean(miId && autorId === miId);
       const esAmigo = rels.amigosSet.has(autorId);
       const loSigo = rels.siguiendoSet.has(autorId);
+      const pendiente = rels.siguiendoPendienteSet.has(autorId);
       const meSigue = rels.seguidoresSet.has(autorId);
       let estadoRelacion = 'ninguna';
       if (esAmigo) estadoRelacion = 'amigo';
       else if (loSigo) estadoRelacion = 'siguiendo';
+      else if (pendiente) estadoRelacion = 'pendiente';
       else if (meSigue) estadoRelacion = 'te_sigue';
-      const puedeSeguir = Boolean(!esMio && (!ocultarMap[autorId] || meSigue || loSigo || esAmigo));
+      const puedeSeguir = Boolean(!esMio);
       return { esMio, esAmigo, estadoRelacion, puedeSeguir };
     }
 
@@ -1602,7 +1459,6 @@ app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (
       return res.status(403).json({ error: 'Debes iniciar sesión con una cuenta verificada para crear tablones.' });
     }
 
-    // Límite de 3 tablones cada 24 horas para usuarios registrados (administradores sin límite)
     if (!actor.esAdmin) {
       const hace24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
       const conteoRes = await pool.query(
@@ -1969,7 +1825,7 @@ app.delete('/api/respuestas/:no', async (req, res) => {
   }
 });
 
-// 9. Sistema de Seguimientos (Seguir / Seguir de vuelta -> Amigos) y Chats
+// 9. Sistema de Seguimientos (con aprobación en Cuenta Privada) y Chats
 app.get('/api/mp/bandeja', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -1977,9 +1833,9 @@ app.get('/api/mp/bandeja', async (req, res) => {
     const miId = actor.userId;
 
     const [privRes, segRowsRes, usersRes, ultimosMsgsRes] = await Promise.all([
-      pool.query('SELECT ocultar_mp, cuenta_privada FROM usuarios_privacidad WHERE user_id = $1', [miId]),
+      pool.query('SELECT cuenta_privada FROM usuarios_privacidad WHERE user_id = $1', [miId]),
       pool.query(
-        `SELECT seguidor_id, seguidor_nombre, seguido_id, fecha
+        `SELECT id, seguidor_id, seguidor_nombre, seguido_id, estado, fecha
          FROM seguimientos
          WHERE seguidor_id = $1 OR seguido_id = $1
          ORDER BY id DESC`,
@@ -2007,17 +1863,39 @@ app.get('/api/mp/bandeja', async (req, res) => {
 
     const siguiendoMap = new Map();
     const seguidoresMap = new Map();
+    const solicitudesPendientes = [];
 
     segRowsRes.rows.forEach((r) => {
-      if (r.seguidor_id === miId) siguiendoMap.set(r.seguido_id, r);
-      if (r.seguido_id === miId) seguidoresMap.set(r.seguidor_id, r);
+      const est = r.estado || 'aceptado';
+      if (r.seguidor_id === miId) {
+        siguiendoMap.set(r.seguido_id, r);
+      }
+      if (r.seguido_id === miId) {
+        if (est === 'pendiente') {
+          const uOtro = userById[r.seguidor_id];
+          const etiqueta = uOtro ? `@${uOtro.username}` : `${r.seguidor_nombre} (#${r.seguidor_id})`;
+          solicitudesPendientes.push({
+            id: r.id,
+            otro_id: r.seguidor_id,
+            username: uOtro ? uOtro.username : null,
+            avatar: uOtro ? uOtro.avatar : null,
+            sin_marco_avatar: uOtro ? Boolean(uOtro.sin_marco_avatar) : false,
+            bio: uOtro ? uOtro.bio : '',
+            etiqueta,
+            fecha: r.fecha
+          });
+        } else {
+          seguidoresMap.set(r.seguidor_id, r);
+        }
+      }
     });
 
     const amigos = [];
-    const seguidoresSolo = []; // Me siguen pero yo aún no los sigo de vuelta
-    const siguiendoSolo = [];  // Yo los sigo pero aún no me siguen de vuelta
+    const seguidoresSolo = [];
+    const siguiendoSolo = [];
 
     siguiendoMap.forEach((reg, otroId) => {
+      const est = reg.estado || 'aceptado';
       const uOtro = userById[otroId];
       const etiqueta = uOtro ? `@${uOtro.username}` : `usuario #${otroId}`;
       const infoBase = {
@@ -2027,10 +1905,11 @@ app.get('/api/mp/bandeja', async (req, res) => {
         sin_marco_avatar: uOtro ? Boolean(uOtro.sin_marco_avatar) : false,
         bio: uOtro ? uOtro.bio : '',
         etiqueta,
+        pendiente: est === 'pendiente',
         fecha: reg.fecha,
         ultimo_msg_id: ultimoMsgMap[otroId] || 0
       };
-      if (seguidoresMap.has(otroId)) {
+      if (est === 'aceptado' && seguidoresMap.has(otroId)) {
         amigos.push(infoBase);
       } else {
         siguiendoSolo.push(infoBase);
@@ -2038,7 +1917,9 @@ app.get('/api/mp/bandeja', async (req, res) => {
     });
 
     seguidoresMap.forEach((reg, otroId) => {
-      if (!siguiendoMap.has(otroId)) {
+      const segMio = siguiendoMap.get(otroId);
+      const soyAmigoAceptado = segMio && (segMio.estado || 'aceptado') === 'aceptado';
+      if (!soyAmigoAceptado) {
         const uOtro = userById[otroId];
         const etiqueta = uOtro ? `@${uOtro.username}` : `${reg.seguidor_nombre} (#${otroId})`;
         seguidoresSolo.push({
@@ -2055,12 +1936,10 @@ app.get('/api/mp/bandeja', async (req, res) => {
 
     amigos.sort((a, b) => (b.ultimo_msg_id - a.ultimo_msg_id));
 
-    const ocultarSolicitudes = privRes.rows[0] ? Boolean(privRes.rows[0].ocultar_mp) : false;
     const cuentaPrivada = privRes.rows[0] ? Boolean(privRes.rows[0].cuenta_privada) : false;
 
     res.json({
       miId,
-      ocultarSolicitudes,
       cuentaPrivada,
       cuenta: actor.esCuenta
         ? {
@@ -2075,11 +1954,10 @@ app.get('/api/mp/bandeja', async (req, res) => {
             sinMarcoAvatar: actor.sinMarcoAvatar
           }
         : null,
+      solicitudesPendientes,
       amigos,
       seguidoresSolo,
       siguiendoSolo,
-      // Compatibilidad con estructura anterior
-      pendientes: seguidoresSolo,
       contactos: amigos
     });
   } catch (err) {
@@ -2088,7 +1966,7 @@ app.get('/api/mp/bandeja', async (req, res) => {
   }
 });
 
-// Seguir a un usuario (si ya te sigue, ambos pasan a ser amigos mutuos)
+// Seguir a un usuario (si su cuenta es privada, queda como solicitud pendiente hasta que acepte)
 app.post('/api/seguimientos/seguir', limitadorPublicar, async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -2130,12 +2008,20 @@ app.post('/api/seguimientos/seguir', limitadorPublicar, async (req, res) => {
       return res.status(400).json({ error: 'No puedes seguirte a ti mismo.' });
     }
 
-    // Verificar si ya lo sigo
     const yaSigoRes = await pool.query(
-      'SELECT id FROM seguimientos WHERE seguidor_id = $1 AND seguido_id = $2',
+      'SELECT id, estado FROM seguimientos WHERE seguidor_id = $1 AND seguido_id = $2',
       [miId, paraId]
     );
     if (yaSigoRes.rows.length > 0) {
+      const estActual = yaSigoRes.rows[0].estado || 'aceptado';
+      if (estActual === 'pendiente') {
+        return res.json({
+          ok: true,
+          pendiente: true,
+          esAmigo: false,
+          mensaje: 'Ya enviaste una solicitud de seguimiento pendiente.'
+        });
+      }
       const esMutuo = await sonAmigosMutuos(miId, paraId);
       return res.json({
         ok: true,
@@ -2144,26 +2030,33 @@ app.post('/api/seguimientos/seguir', limitadorPublicar, async (req, res) => {
       });
     }
 
-    // Verificar si el otro usuario bloqueó nuevos seguidores (salvo que él ya me siga a mí)
+    // Comprobar si la cuenta destino es privada
+    const privRes = await pool.query('SELECT cuenta_privada FROM usuarios_privacidad WHERE user_id = $1', [paraId]);
+    const esCuentaPrivada = privRes.rows[0] ? Boolean(privRes.rows[0].cuenta_privada) : false;
+
+    const estadoNuevo = esCuentaPrivada ? 'pendiente' : 'aceptado';
+    const fecha = new Date().toISOString();
+
+    await pool.query(
+      `INSERT INTO seguimientos (seguidor_id, seguidor_nombre, seguido_id, estado, fecha)
+       VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+      [miId, miNombre, paraId, estadoNuevo, fecha]
+    );
+
+    if (esCuentaPrivada) {
+      return res.status(201).json({
+        ok: true,
+        pendiente: true,
+        esAmigo: false,
+        mensaje: 'Solicitud de seguimiento enviada. Esta cuenta es privada y debe aceptarte.'
+      });
+    }
+
     const meSigueRes = await pool.query(
-      'SELECT id FROM seguimientos WHERE seguidor_id = $1 AND seguido_id = $2',
+      `SELECT id FROM seguimientos WHERE seguidor_id = $1 AND seguido_id = $2 AND estado = 'aceptado'`,
       [paraId, miId]
     );
     const meSigue = meSigueRes.rows.length > 0;
-
-    if (!meSigue) {
-      const privRes = await pool.query('SELECT ocultar_mp FROM usuarios_privacidad WHERE user_id = $1', [paraId]);
-      if (privRes.rows[0] && privRes.rows[0].ocultar_mp) {
-        return res.status(403).json({ error: 'Este usuario no admite nuevos seguidores.' });
-      }
-    }
-
-    const fecha = new Date().toISOString();
-    await pool.query(
-      `INSERT INTO seguimientos (seguidor_id, seguidor_nombre, seguido_id, fecha)
-       VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-      [miId, miNombre, paraId, fecha]
-    );
 
     if (meSigue) {
       return res.status(201).json({
@@ -2184,7 +2077,52 @@ app.post('/api/seguimientos/seguir', limitadorPublicar, async (req, res) => {
   }
 });
 
-// Dejar de seguir a un usuario (rompe el seguimiento y la amistad mutua si existía)
+// Aceptar o rechazar una solicitud de seguimiento (cuando tienes cuenta privada)
+app.post('/api/seguimientos/solicitudes/:id/responder', async (req, res) => {
+  try {
+    const actor = await resolverActor(req);
+    if (!actor) return res.status(401).json({ error: 'Token inválido.' });
+    const miId = actor.userId;
+
+    const id = parseInt(req.params.id, 10);
+    const accion = req.body.accion;
+    if (!id || !['aceptar', 'rechazar'].includes(accion)) {
+      return res.status(400).json({ error: 'Solicitud no válida.' });
+    }
+
+    const solRes = await pool.query(
+      `SELECT id, seguidor_id FROM seguimientos WHERE id = $1 AND seguido_id = $2 AND estado = 'pendiente'`,
+      [id, miId]
+    );
+    const sol = solRes.rows[0];
+    if (!sol) {
+      return res.status(404).json({ error: 'La solicitud ya no existe.' });
+    }
+
+    if (accion === 'aceptar') {
+      await pool.query(`UPDATE seguimientos SET estado = 'aceptado' WHERE id = $1`, [id]);
+      const esMutuo = await sonAmigosMutuos(miId, sol.seguidor_id);
+      return res.json({
+        ok: true,
+        esAmigo: esMutuo,
+        mensaje: esMutuo
+          ? 'Seguidor aceptado. ¡Ahora son amigos y pueden chatear!'
+          : 'Seguidor aceptado.'
+      });
+    } else {
+      await pool.query(`DELETE FROM seguimientos WHERE id = $1`, [id]);
+      return res.json({
+        ok: true,
+        mensaje: 'Solicitud de seguimiento rechazada.'
+      });
+    }
+  } catch (err) {
+    console.error('Error al responder solicitud de seguimiento:', err);
+    res.status(500).json({ error: 'No se pudo procesar la solicitud.' });
+  }
+});
+
+// Dejar de seguir o cancelar solicitud pendiente
 app.delete('/api/seguimientos/:otroId', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -2208,7 +2146,7 @@ app.delete('/api/seguimientos/:otroId', async (req, res) => {
   }
 });
 
-// Rutas de chat privado (solo entre amigos con seguimiento mutuo)
+// Rutas de chat privado (solo entre amigos con seguimiento mutuo aceptado)
 app.get('/api/mp/chat/:otroId', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -2313,7 +2251,7 @@ app.use((err, _req, res, _next) => {
 inicializarBD()
   .then(() => {
     app.listen(PORT, () => {
-      console.log(`Servidor de Daithona v3.0 corriendo en http://localhost:${PORT}`);
+      console.log(`Servidor de Daithona v3.6 corriendo en http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
