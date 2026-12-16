@@ -1,18 +1,18 @@
 /* =====================================================
-   DAITHONA - app.js (v3.0 Completo)
-   - Navegación limpia (amigos, chats, base de datos)
-   - Sistema de seguidores / seguimiento mutuo (amigos)
-   - Tablones creables por cuentas verificadas (máx. 3/día)
-   - Cambio de nombre con cualquier carácter + PNG sin marco
-   - Recuperación y cambio de contraseña por correo
-   - Buscador con selector: posteos / tablones / usuarios
+   DAITHONA - app.js (v3.4 Completo)
+   - Buscador desplegable: al abrirlo muestra posteos / tablón / usuario
+     y solo busca al confirmar (sin cambiar de vista al elegir tipo)
+   - Sin cuadro de navegación; accesos directos (amigos, chats y
+     base de datos solo para admin) debajo de "tu sesión" a la derecha
+   - Sin corchetes [] en toda la interfaz
+   - Perfiles limpios y concisos (solo seguidores, seguidos y posteos)
    ===================================================== */
 (function () {
   'use strict';
 
   var POR_PAGINA = 10;
   var MAX_TABLEROS = 15;
-  var MAX_IMAGEN_BYTES = 5 * 1024 * 1024; // 5 MB para soportar PNG transparentes
+  var MAX_IMAGEN_BYTES = 5 * 1024 * 1024;
   var MAX_MP_CHARS = 500;
   var MESES = [
     'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
@@ -38,6 +38,7 @@
     fecha: null,
     texto: '',
     tipoBusqueda: 'posteos', // 'posteos' | 'tablones' | 'usuarios'
+    busquedaEjecutada: false,
     pagina: 1,
     mes: hoy.getMonth(),
     anio: hoy.getFullYear(),
@@ -329,10 +330,13 @@
   function limpiarFiltros() {
     estado.fecha = null;
     estado.texto = '';
+    estado.tipoBusqueda = 'posteos';
+    estado.busquedaEjecutada = false;
     estado.pagina = 1;
     estado.usuariosBuscados = [];
     if ($('q')) $('q').value = '';
     if ($('btn-limpiar-q')) $('btn-limpiar-q').hidden = true;
+    actualizarTabsBusqueda();
   }
 
   /* ---------- Acciones de Borrado y Seguimiento ---------- */
@@ -401,7 +405,7 @@
       render();
       mostrarAviso(
         $('centro'),
-        permitir ? 'comentarios habilitados en este blog.' : 'comentarios deshabilitados en este blog.',
+        permitir ? 'comentarios activados.' : 'comentarios desactivados.',
         false
       );
     } catch (e) {
@@ -428,7 +432,7 @@
       if (ruta().vista === 'perfil') {
         perfilActualUsuario = '';
         renderVistaPerfil(ruta().username);
-      } else if (estado.tipoBusqueda === 'usuarios' && estado.texto) {
+      } else if (estado.busquedaEjecutada && estado.tipoBusqueda === 'usuarios') {
         buscarUsuariosEnServidor(estado.texto);
       }
     } catch (e) {
@@ -450,7 +454,7 @@
       if (ruta().vista === 'perfil') {
         perfilActualUsuario = '';
         renderVistaPerfil(ruta().username);
-      } else if (estado.tipoBusqueda === 'usuarios' && estado.texto) {
+      } else if (estado.busquedaEjecutada && estado.tipoBusqueda === 'usuarios') {
         buscarUsuariosEnServidor(estado.texto);
       }
     } catch (e) {
@@ -461,13 +465,13 @@
   function crearBotonSeguirEnItem(item, tipoItem, noItem) {
     if (item.es_mio) return null;
     if (item.estado_relacion === 'amigo') {
-      return el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ amigos ]' });
+      return el('a', { href: '#chats', clase: 'btn-conectar', texto: 'amigos' });
     }
     if (item.estado_relacion === 'siguiendo') {
-      return el('span', { clase: 'post-meta', texto: '[ siguiendo ]' });
+      return el('span', { clase: 'post-meta', texto: 'siguiendo' });
     }
     if (item.puede_seguir) {
-      var textoBtn = item.estado_relacion === 'te_sigue' ? '[ + seguir de vuelta ]' : '[ + seguir ]';
+      var textoBtn = item.estado_relacion === 'te_sigue' ? '+ seguir de vuelta' : '+ seguir';
       var btn = el('a', { href: '#', clase: 'btn-conectar', texto: textoBtn });
       btn.addEventListener('click', function (e) {
         e.preventDefault();
@@ -479,18 +483,18 @@
   }
 
   function crearBotonBorrar(tipoItem, no, postPadreNo) {
-    var btnDel = el('a', { href: '#', clase: 'btn-borrar', texto: '[ borrar ]' });
+    var btnDel = el('a', { href: '#', clase: 'btn-borrar', texto: 'borrar' });
     btnDel.addEventListener('click', function (e) {
       e.preventDefault();
       if (btnDel.dataset.confirmado === '1') {
         borrarItem(tipoItem, no, postPadreNo);
       } else {
         btnDel.dataset.confirmado = '1';
-        btnDel.textContent = '[ ¿confirmar borrado? ]';
+        btnDel.textContent = '¿confirmar borrado?';
         setTimeout(function () {
           if (btnDel.parentNode) {
             btnDel.dataset.confirmado = '';
-            btnDel.textContent = '[ borrar ]';
+            btnDel.textContent = 'borrar';
           }
         }, 3500);
       }
@@ -612,9 +616,9 @@
     }
     if ($('q')) {
       $('q').placeholder = t === 'usuarios'
-        ? 'buscar @usuario o bio...'
+        ? 'buscar @usuario...'
         : t === 'tablones'
-          ? 'nombre o tema del tablón...'
+          ? 'nombre del tablón...'
           : 'título, texto o autor...';
     }
   }
@@ -638,10 +642,10 @@
           cab.appendChild(el('span', { clase: 'sesion-avatar-fallback', texto: c.username.slice(0, 1).toUpperCase() }));
         }
         var rolTexto = c.esAdmin
-          ? 'cuenta administradora'
+          ? 'administrador'
           : c.esModerador
-            ? 'cuenta moderadora'
-            : 'cuenta verificada';
+            ? 'moderador'
+            : 'verificado';
         var datosU = el('div', { clase: 'sesion-cuenta-textos' }, [
           el('a', { href: '#perfil-' + encodeURIComponent(c.username), clase: 'sesion-username', texto: '@' + c.username }),
           el('span', { clase: 'sesion-rol-badge', texto: rolTexto })
@@ -649,8 +653,8 @@
         cab.appendChild(datosU);
         boxCuenta.appendChild(cab);
 
-        var btnPerfil = el('a', { href: '#perfil-' + encodeURIComponent(c.username), texto: '[ mi perfil ]' });
-        var btnSalir = el('a', { href: '#', clase: 'btn-borrar', texto: '[ cerrar sesión ]' });
+        var btnPerfil = el('a', { href: '#perfil-' + encodeURIComponent(c.username), texto: 'mi perfil' });
+        var btnSalir = el('a', { href: '#', clase: 'btn-borrar', texto: 'cerrar sesión' });
         btnSalir.addEventListener('click', async function (e) {
           e.preventDefault();
           await fetch('/api/auth/logout', { method: 'POST', headers: headersAuth() }).catch(function () {});
@@ -671,7 +675,7 @@
           el('strong', { texto: 'invitado' })
         ]));
         boxCuenta.appendChild(el('div', { clase: 'sesion-cuenta-acciones' }, [
-          el('a', { href: '#acceso', class: 'btn-sesion-cuenta', texto: '[ entrar / crear cuenta ]' })
+          el('a', { href: '#acceso', class: 'btn-sesion-cuenta', texto: 'entrar / crear cuenta' })
         ]));
       }
     }
@@ -681,14 +685,14 @@
       else $('mi-id-texto').textContent = estado.verMiId ? '#' + estado.miId : '•••••';
     }
     if ($('toggle-ver-id')) {
-      $('toggle-ver-id').textContent = estado.verMiId ? '[ ocultar ]' : '[ ver ]';
+      $('toggle-ver-id').textContent = estado.verMiId ? 'ocultar' : 'ver';
     }
 
     if ($('estado-solicitudes-texto') && $('toggle-solicitudes')) {
       $('estado-solicitudes-texto').textContent = estado.ocultarSolicitudes
         ? 'permitir seguidores: no'
         : 'permitir seguidores: sí';
-      $('toggle-solicitudes').textContent = estado.ocultarSolicitudes ? '[ permitir ]' : '[ bloquear ]';
+      $('toggle-solicitudes').textContent = estado.ocultarSolicitudes ? 'permitir' : 'bloquear';
     }
 
     if ($('fila-cuenta-privada')) {
@@ -697,16 +701,16 @@
         $('estado-privada-texto').textContent = estado.cuentaPrivada
           ? 'cuenta: privada'
           : 'cuenta: pública';
-        $('toggle-cuenta-privada').textContent = estado.cuentaPrivada ? '[ hacer pública ]' : '[ hacer privada ]';
+        $('toggle-cuenta-privada').textContent = estado.cuentaPrivada ? 'hacer pública' : 'hacer privada';
       }
     }
 
-    if ($('sesion-admin-zona')) {
-      $('sesion-admin-zona').hidden = !soyAdmin();
+    if ($('nav-admin-db')) {
+      $('nav-admin-db').hidden = !soyAdmin();
     }
   }
 
-  /* ---------- Búsqueda de Usuarios en Servidor (para el buscador izquierdo) ---------- */
+  /* ---------- Búsqueda de Usuarios en Servidor ---------- */
   async function buscarUsuariosEnServidor(query) {
     estado.buscandoUsuarios = true;
     if (ruta().vista === 'inicio' || ruta().vista === 'tablero') {
@@ -750,7 +754,7 @@
       nombreLinea.push(el('span', { clase: 'badge-cuenta', texto: 'moderador' }));
     }
     if (u.cuenta_privada) {
-      nombreLinea.push(el('span', { clase: 'post-meta', texto: ' · cuenta privada' }));
+      nombreLinea.push(el('span', { clase: 'post-meta', texto: ' · privada' }));
     }
 
     var info = el('div', { clase: 'usuario-card-info' }, [
@@ -760,29 +764,29 @@
 
     var accionEl;
     if (u.estado_relacion === 'amigo') {
-      var btnChat = el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ amigos · chat ]' });
-      var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: '[ dejar de seguir ]' });
+      var btnChat = el('a', { href: '#chats', clase: 'btn-conectar', texto: 'chatear' });
+      var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: 'dejar de seguir' });
       btnUnf.addEventListener('click', function (e) {
         e.preventDefault();
         dejarDeSeguirUsuario(u.user_id);
       });
       accionEl = el('div', { clase: 'post-pie-acciones' }, [btnChat, btnUnf]);
     } else if (u.estado_relacion === 'siguiendo') {
-      var btnUnf2 = el('a', { href: '#', clase: 'btn-borrar', texto: '[ siguiendo · dejar de seguir ]' });
+      var btnUnf2 = el('a', { href: '#', clase: 'btn-borrar', texto: 'dejar de seguir' });
       btnUnf2.addEventListener('click', function (e) {
         e.preventDefault();
         dejarDeSeguirUsuario(u.user_id);
       });
       accionEl = btnUnf2;
     } else if (u.estado_relacion === 'te_sigue') {
-      var btnBack = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + seguir de vuelta ]' });
+      var btnBack = el('a', { href: '#', clase: 'btn-conectar', texto: '+ seguir de vuelta' });
       btnBack.addEventListener('click', function (e) {
         e.preventDefault();
         seguirUsuario({ tipo: 'perfil', username: u.username, userId: u.user_id });
       });
       accionEl = btnBack;
     } else if (u.puede_seguir) {
-      var btnFollow = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + seguir ]' });
+      var btnFollow = el('a', { href: '#', clase: 'btn-conectar', texto: '+ seguir' });
       btnFollow.addEventListener('click', function (e) {
         e.preventDefault();
         seguirUsuario({ tipo: 'perfil', username: u.username, userId: u.user_id });
@@ -811,7 +815,7 @@
     if (!estado.amigos.length) {
       amigosDiv.appendChild(el('p', {
         clase: 'vacio',
-        texto: 'todavía no tienes amigos mutuos. sigue a alguien desde sus publicaciones o el buscador; cuando te siga de vuelta aparecerá aquí.'
+        texto: 'aún no tienes amigos.'
       }));
     } else {
       estado.amigos.forEach(function (a) {
@@ -828,11 +832,11 @@
           : el('strong', { texto: a.etiqueta });
 
         var info = el('div', { clase: 'usuario-card-info' }, [
-          el('div', {}, [nombreNodo, el('span', { clase: 'badge-cuenta', texto: ' amigo' })]),
+          el('div', {}, [nombreNodo]),
           a.bio ? el('p', { clase: 'usuario-card-bio', texto: a.bio }) : null
         ]);
 
-        var btnChat = el('a', { href: '#', clase: 'btn-conectar', texto: '[ abrir chat ]' });
+        var btnChat = el('a', { href: '#', clase: 'btn-conectar', texto: 'chatear' });
         btnChat.addEventListener('click', function (e) {
           e.preventDefault();
           ir('chats');
@@ -841,7 +845,7 @@
           }, 40);
         });
 
-        var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: '[ dejar de seguir ]' });
+        var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: 'dejar de seguir' });
         btnUnf.addEventListener('click', function (e) {
           e.preventDefault();
           dejarDeSeguirUsuario(a.otro_id);
@@ -871,11 +875,11 @@
           : el('strong', { texto: s.etiqueta });
 
         var info = el('div', { clase: 'usuario-card-info' }, [
-          el('div', {}, [nombreNodo, el('span', { clase: 'post-meta', texto: ' · te sigue' })]),
+          el('div', {}, [nombreNodo]),
           s.bio ? el('p', { clase: 'usuario-card-bio', texto: s.bio }) : null
         ]);
 
-        var btnSeguirVuelta = el('a', { href: '#', clase: 'btn-conectar', texto: '[ + seguir de vuelta ]' });
+        var btnSeguirVuelta = el('a', { href: '#', clase: 'btn-conectar', texto: '+ seguir de vuelta' });
         btnSeguirVuelta.addEventListener('click', function (e) {
           e.preventDefault();
           seguirUsuario({ userId: s.otro_id });
@@ -905,11 +909,11 @@
           : el('strong', { texto: s.etiqueta });
 
         var info = el('div', { clase: 'usuario-card-info' }, [
-          el('div', {}, [nombreNodo, el('span', { clase: 'post-meta', texto: ' · esperando seguimiento de vuelta' })]),
+          el('div', {}, [nombreNodo]),
           s.bio ? el('p', { clase: 'usuario-card-bio', texto: s.bio }) : null
         ]);
 
-        var btnDejar = el('a', { href: '#', clase: 'btn-borrar', texto: '[ dejar de seguir ]' });
+        var btnDejar = el('a', { href: '#', clase: 'btn-borrar', texto: 'dejar de seguir' });
         btnDejar.addEventListener('click', function (e) {
           e.preventDefault();
           dejarDeSeguirUsuario(s.otro_id);
@@ -923,7 +927,7 @@
     }
   }
 
-  /* ---------- Perfil Público y Edición de Perfil ---------- */
+  /* ---------- Perfil Público y Edición de Perfil (Limpio y sin redundancias) ---------- */
   async function cargarPerfilPublico(username) {
     estado.perfilCargando = true;
     estado.perfilData = null;
@@ -932,12 +936,12 @@
       var res = await fetch('/api/perfiles/' + encodeURIComponent(username), { headers: headersAuth() });
       var data = await res.json();
       if (!res.ok) {
-        estado.perfilData = { error: data.error || 'No se encontró este perfil.' };
+        estado.perfilData = { error: data.error || 'no se encontró este perfil.' };
       } else {
         estado.perfilData = data;
       }
     } catch (e) {
-      estado.perfilData = { error: 'Error de red al cargar el perfil.' };
+      estado.perfilData = { error: 'error al cargar el perfil.' };
     } finally {
       estado.perfilCargando = false;
       if (ruta().vista === 'perfil') renderVistaPerfil(username);
@@ -953,6 +957,7 @@
     }
 
     $('perfil-ruta-etiqueta').textContent = '@' + username;
+    var badgeEl = $('perfil-badge-estado');
     var bioEl = $('perfil-bio');
     var statsEl = $('perfil-stats');
     var accEl = $('perfil-acciones');
@@ -961,19 +966,23 @@
 
     if (estado.perfilCargando) {
       $('perfil-username').textContent = '@' + username;
-      $('perfil-fecha-registro').textContent = 'cargando perfil...';
+      badgeEl.hidden = true;
+      $('perfil-fecha-registro').textContent = 'cargando...';
       bioEl.textContent = '';
+      bioEl.hidden = true;
       statsEl.innerHTML = '';
       accEl.innerHTML = '';
       tabsBox.hidden = true;
-      postsDiv.innerHTML = '<p class="vacio">cargando publicaciones...</p>';
+      postsDiv.innerHTML = '<p class="vacio">cargando...</p>';
       return;
     }
 
     if (!estado.perfilData || estado.perfilData.error) {
       $('perfil-username').textContent = '@' + username;
+      badgeEl.hidden = true;
       $('perfil-fecha-registro').textContent = '';
       bioEl.textContent = (estado.perfilData && estado.perfilData.error) || 'perfil no encontrado.';
+      bioEl.hidden = false;
       statsEl.innerHTML = '';
       accEl.innerHTML = '';
       tabsBox.hidden = true;
@@ -987,19 +996,32 @@
     var posts = estado.perfilData.posts || [];
 
     $('perfil-username').textContent = '@' + p.username;
+
+    // Solo mostrar insignia si es admin, moderador o cuenta privada (sin redundancia)
     if (p.es_admin) {
-      $('perfil-badge-estado').textContent = p.cuenta_privada ? 'administrador · privada' : 'administrador';
+      badgeEl.textContent = p.cuenta_privada ? 'administrador · privada' : 'administrador';
+      badgeEl.hidden = false;
     } else if (p.es_moderador) {
-      $('perfil-badge-estado').textContent = p.cuenta_privada ? 'moderador · privada' : 'moderador';
+      badgeEl.textContent = p.cuenta_privada ? 'moderador · privada' : 'moderador';
+      badgeEl.hidden = false;
+    } else if (p.cuenta_privada) {
+      badgeEl.textContent = 'privada';
+      badgeEl.hidden = false;
     } else {
-      $('perfil-badge-estado').textContent = p.cuenta_privada ? 'cuenta privada' : 'cuenta pública';
+      badgeEl.hidden = true;
     }
-    $('perfil-fecha-registro').textContent = 'miembro desde ' + formatoFechaCompleta(p.creadoEn);
+
+    $('perfil-fecha-registro').textContent = 'desde ' + formatoFechaCompleta(p.creadoEn);
 
     if (p.contenido_oculto) {
-      bioEl.textContent = 'esta cuenta es privada. síguense mutuamente con @' + p.username + ' para ser amigos y ver sus publicaciones.';
+      bioEl.textContent = 'cuenta privada.';
+      bioEl.hidden = false;
+    } else if (p.bio) {
+      bioEl.textContent = p.bio;
+      bioEl.hidden = false;
     } else {
-      bioEl.textContent = p.bio || 'este usuario todavía no escribió una biografía.';
+      bioEl.textContent = '';
+      bioEl.hidden = true;
     }
 
     var bannerImg = $('perfil-banner-img');
@@ -1031,19 +1053,19 @@
       avatarFb.textContent = p.username.slice(0, 1).toUpperCase();
     }
 
+    // Solo seguidores, seguidos y posteos (sin redundancias)
     statsEl.innerHTML = '';
-    statsEl.appendChild(el('span', { texto: (p.stats.seguidores || 0) + ' seguidores · ' + (p.stats.siguiendo || 0) + ' siguiendo' }));
+    var textoStats = (p.stats.seguidores || 0) + ' seguidores · ' + (p.stats.siguiendo || 0) + ' seguidos';
     if (!p.contenido_oculto) {
-      statsEl.appendChild(el('span', { texto: ' · ' + p.stats.posts + (p.stats.posts === 1 ? ' post' : ' posts') }));
-      statsEl.appendChild(el('span', { texto: ' · ' + p.stats.tableros + (p.stats.tableros === 1 ? ' tablón' : ' tablones') }));
-      statsEl.appendChild(el('span', { texto: ' · ' + p.stats.respuestas + (p.stats.respuestas === 1 ? ' comentario' : ' comentarios') }));
+      textoStats += ' · ' + p.stats.posts + (p.stats.posts === 1 ? ' posteo' : ' posteos');
     }
+    statsEl.appendChild(el('span', { texto: textoStats }));
 
     accEl.innerHTML = '';
     if (p.es_mio) {
       var btnEdit = el('a', {
         href: '#',
-        texto: estado.editandoPerfil ? '[ cerrar editor ]' : '[ editar perfil, nombre, foto y contraseña ]'
+        texto: estado.editandoPerfil ? 'cerrar editor' : 'editar perfil'
       });
       btnEdit.addEventListener('click', function (e) {
         e.preventDefault();
@@ -1061,22 +1083,22 @@
       });
       accEl.appendChild(btnEdit);
     } else if (p.estado_relacion === 'amigo') {
-      accEl.appendChild(el('a', { href: '#chats', clase: 'btn-conectar', texto: '[ amigos · abrir chat ]' }));
-      var btnUnfAmigo = el('a', { href: '#', clase: 'btn-borrar', texto: '[ dejar de seguir ]' });
+      accEl.appendChild(el('a', { href: '#chats', clase: 'btn-conectar', texto: 'chatear' }));
+      var btnUnfAmigo = el('a', { href: '#', clase: 'btn-borrar', texto: 'dejar de seguir' });
       btnUnfAmigo.addEventListener('click', function (e) {
         e.preventDefault();
         dejarDeSeguirUsuario(p.user_id);
       });
       accEl.appendChild(btnUnfAmigo);
     } else if (p.estado_relacion === 'siguiendo') {
-      var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: '[ siguiendo · dejar de seguir ]' });
+      var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: 'dejar de seguir' });
       btnUnf.addEventListener('click', function (e) {
         e.preventDefault();
         dejarDeSeguirUsuario(p.user_id);
       });
       accEl.appendChild(btnUnf);
     } else if (p.puede_seguir) {
-      var lblSeg = p.estado_relacion === 'te_sigue' ? '[ + seguir de vuelta ]' : '[ + seguir ]';
+      var lblSeg = p.estado_relacion === 'te_sigue' ? '+ seguir de vuelta' : '+ seguir';
       var btnSeg = el('a', { href: '#', clase: 'btn-conectar', texto: lblSeg });
       btnSeg.addEventListener('click', function (e) {
         e.preventDefault();
@@ -1099,13 +1121,13 @@
     });
 
     $('perfil-posts-titulo').textContent = p.contenido_oculto
-      ? 'publicaciones ocultas (cuenta privada)'
-      : 'publicaciones de @' + p.username + ' (' + posts.length + ')';
+      ? 'posteos (privado)'
+      : 'posteos (' + posts.length + ')';
     postsDiv.innerHTML = '';
     if (p.contenido_oculto) {
-      postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'solo los amigos mutuos de @' + p.username + ' pueden ver sus publicaciones.' }));
+      postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'solo amigos mutuos.' }));
     } else if (!posts.length) {
-      postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'aún no tiene publicaciones.' }));
+      postsDiv.appendChild(el('p', { clase: 'vacio', texto: 'sin posteos.' }));
     } else {
       posts.forEach(function (post, idx) {
         if (idx > 0) postsDiv.appendChild(el('hr'));
@@ -1132,7 +1154,7 @@
           }),
           el('p', { clase: 'contenido', texto: resumen }),
           el('p', { clase: 'post-pie-acciones' }, [
-            el('a', { href: '#hilo-' + post.no, texto: '[ abrir hilo ]' })
+            el('a', { href: '#hilo-' + post.no, texto: 'abrir hilo' })
           ])
         ]));
         postsDiv.appendChild(art);
@@ -1158,10 +1180,9 @@
     if (!estado.contactos.length) {
       conDiv.appendChild(el('p', {
         clase: 'vacio',
-        texto: 'todavía no tienes amigos mutuos para chatear. sigue a alguien y cuando te siga de vuelta se habilitará su chat aquí.'
+        texto: 'aún no tienes amigos para chatear.'
       }));
     } else {
-      conDiv.appendChild(el('p', { clase: 'mp-subtitulo', texto: 'amigos disponibles para chatear:' }));
       var lista = el('div', { clase: 'mp-lista-chats' });
       estado.contactos.forEach(function (c) {
         var activo = estado.chatActivo === c.otro_id;
@@ -1261,7 +1282,7 @@
 
     if (ultimoMsgIdChat === 0 && !lista.length) {
       caja.innerHTML = '';
-      caja.appendChild(el('p', { clase: 'vacio', texto: 'no hay mensajes todavía. ¡escribe el primero!' }));
+      caja.appendChild(el('p', { clase: 'vacio', texto: 'sin mensajes todavía.' }));
       return;
     }
 
@@ -1442,7 +1463,7 @@
     }
 
     var acciones = [
-      el('a', { href: '#hilo-' + p.no, texto: esBitacora ? '[ leer blog ]' : '[ abrir hilo ]' })
+      el('a', { href: '#hilo-' + p.no, texto: esBitacora ? 'leer blog' : 'abrir hilo' })
     ];
 
     if (esBitacora && numEntregas > 0) {
@@ -1484,19 +1505,19 @@
     cont.innerHTML = '';
     resTabsDiv.innerHTML = '';
 
-    // Modo búsqueda: USUARIOS
-    if (estado.tipoBusqueda === 'usuarios') {
+    // Modo búsqueda ejecutada: USUARIOS
+    if (estado.busquedaEjecutada && estado.tipoBusqueda === 'usuarios') {
       $('feed-titulo').textContent = estado.texto
-        ? 'usuarios encontrados para «' + estado.texto + '»'
-        : 'usuarios registrados';
+        ? 'usuarios: «' + estado.texto + '»'
+        : 'usuarios';
       $('paginacion').hidden = true;
 
       if (estado.buscandoUsuarios) {
-        cont.appendChild(el('p', { clase: 'vacio', texto: 'buscando usuarios...' }));
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'buscando...' }));
         return;
       }
       if (!estado.usuariosBuscados.length) {
-        cont.appendChild(el('p', { clase: 'vacio', texto: 'no se encontraron usuarios con ese nombre.' }));
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'sin resultados.' }));
         return;
       }
       estado.usuariosBuscados.forEach(function (u) {
@@ -1505,15 +1526,15 @@
       return;
     }
 
-    // Modo búsqueda: TABLONES
-    if (estado.tipoBusqueda === 'tablones') {
+    // Modo búsqueda ejecutada: TABLONES
+    if (estado.busquedaEjecutada && estado.tipoBusqueda === 'tablones') {
       $('feed-titulo').textContent = estado.texto
-        ? 'tablones encontrados para «' + estado.texto + '»'
-        : 'todos los tablones';
+        ? 'tablones: «' + estado.texto + '»'
+        : 'tablones';
       $('paginacion').hidden = true;
 
       if (estado.cargando) {
-        cont.appendChild(el('p', { clase: 'vacio', texto: 'cargando tablones...' }));
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'cargando...' }));
         return;
       }
 
@@ -1524,7 +1545,7 @@
       });
 
       if (!tabsFiltrados.length) {
-        cont.appendChild(el('p', { clase: 'vacio', texto: 'no se encontraron tablones con ese filtro.' }));
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'sin resultados.' }));
         return;
       }
 
@@ -1534,14 +1555,14 @@
         cont.appendChild(el('div', { clase: 'tablero-resultado' }, [
           el('a', { href: '#tablon-' + t.no, texto: t.titulo }),
           el('span', { clase: 'post-respuestas', texto: ' · ' + n + (n === 1 ? ' post' : ' posts') }),
-          el('p', { clase: 'post-meta', texto: 'creado por ' + (t.autor_username ? '@' + t.autor_username : t.nombre) + ' · ' + formatoHora(t.fecha) }),
+          el('p', { clase: 'post-meta', texto: 'por ' + (t.autor_username ? '@' + t.autor_username : t.nombre) + ' · ' + formatoHora(t.fecha) }),
           el('p', { clase: 'contenido', texto: desc })
         ]));
       });
       return;
     }
 
-    // Modo normal / búsqueda: POSTEOS
+    // Modo normal / búsqueda de POSTEOS
     $('feed-titulo').textContent = r.vista === 'tablero' ? 'posts del tablón' : 'posts recientes';
 
     if (estado.cargando) {
@@ -1552,7 +1573,7 @@
 
     var lista = postsDe(r.tablero).filter(function (p) {
       if (estado.fecha && claveDia(p.fecha) !== estado.fecha) return false;
-      if (estado.texto) {
+      if (estado.busquedaEjecutada && estado.texto) {
         var tabObj = p.tablero ? buscarTablero(p.tablero) : null;
         var tabNombre = tabObj ? tabObj.titulo : '';
         var h = (p.titulo + ' ' + p.contenido + ' ' + p.nombre + ' ' + tabNombre).toLowerCase();
@@ -1562,10 +1583,10 @@
     }).sort(function (a, b) { return a.bump < b.bump ? 1 : (a.bump > b.bump ? -1 : 0); });
 
     if (!lista.length) {
-      var filtrado = estado.fecha || estado.texto;
+      var filtrado = estado.fecha || (estado.busquedaEjecutada && estado.texto);
       cont.appendChild(el('p', {
         clase: 'vacio',
-        texto: filtrado ? 'no hay posts con ese filtro.' : 'todavía no hay posts. ¡crea el primero arriba!'
+        texto: filtrado ? 'sin resultados.' : 'todavía no hay posts.'
       }));
     } else {
       var inicio = (estado.pagina - 1) * POR_PAGINA;
@@ -1597,11 +1618,11 @@
       return a;
     }
 
-    if (estado.pagina > 1) nav.appendChild(enlace('[< anterior]', estado.pagina - 1));
+    if (estado.pagina > 1) nav.appendChild(enlace('< anterior', estado.pagina - 1));
     for (var i = 1; i <= paginas; i++) {
-      nav.appendChild(i === estado.pagina ? el('strong', { texto: '[' + i + ']' }) : enlace('[' + i + ']', i));
+      nav.appendChild(i === estado.pagina ? el('strong', { texto: String(i) }) : enlace(String(i), i));
     }
-    if (estado.pagina < paginas) nav.appendChild(enlace('[siguiente >]', estado.pagina + 1));
+    if (estado.pagina < paginas) nav.appendChild(enlace('siguiente >', estado.pagina + 1));
   }
 
   function renderFiltro() {
@@ -1610,10 +1631,17 @@
       var f = estado.fecha.split('-');
       partes.push('día: ' + f[2] + '/' + f[1] + '/' + f[0]);
     }
-    if (estado.texto) {
-      partes.push('búsqueda (' + estado.tipoBusqueda + '): «' + estado.texto + '»');
-    } else if (estado.tipoBusqueda !== 'posteos') {
-      partes.push('viendo: ' + estado.tipoBusqueda);
+    if (estado.busquedaEjecutada) {
+      var etiquetaTipo = estado.tipoBusqueda === 'tablones'
+        ? 'tablón'
+        : estado.tipoBusqueda === 'usuarios'
+          ? 'usuario'
+          : 'posteos';
+      if (estado.texto) {
+        partes.push(etiquetaTipo + ': «' + estado.texto + '»');
+      } else if (estado.tipoBusqueda !== 'posteos') {
+        partes.push('viendo: ' + etiquetaTipo);
+      }
     }
     $('filtro').hidden = !partes.length;
     $('filtro-texto').textContent = partes.join(' · ');
@@ -1671,7 +1699,7 @@
     if (esBitacora && (esMio || soyStaff())) {
       var btnToggleCom = el('a', {
         href: '#',
-        texto: p.permite_comentarios ? '[ desactivar comentarios ]' : '[ activar comentarios ]'
+        texto: p.permite_comentarios ? 'desactivar comentarios' : 'activar comentarios'
       });
       btnToggleCom.addEventListener('click', function (e) {
         e.preventDefault();
@@ -1706,18 +1734,18 @@
         ]);
         var cabHijos = [cabIzq];
         if (esMio || soyStaff()) {
-          var btnDelEnt = el('a', { href: '#', clase: 'btn-borrar', texto: '[ borrar ]' });
+          var btnDelEnt = el('a', { href: '#', clase: 'btn-borrar', texto: 'borrar' });
           btnDelEnt.addEventListener('click', function (e) {
             e.preventDefault();
             if (btnDelEnt.dataset.confirmado === '1') {
               borrarEntregaBitacora(ent.no, p.no);
             } else {
               btnDelEnt.dataset.confirmado = '1';
-              btnDelEnt.textContent = '[ ¿confirmar borrado? ]';
+              btnDelEnt.textContent = '¿confirmar borrado?';
               setTimeout(function () {
                 if (btnDelEnt.parentNode) {
                   btnDelEnt.dataset.confirmado = '';
-                  btnDelEnt.textContent = '[ borrar ]';
+                  btnDelEnt.textContent = 'borrar';
                 }
               }, 3500);
             }
@@ -1772,7 +1800,7 @@
 
       var accionesResp = [];
       if (esPrincipal) {
-        var a = el('a', { href: '#', texto: '[ responder ]' });
+        var a = el('a', { href: '#', texto: 'responder' });
         a.addEventListener('click', function (e) {
           e.preventDefault();
           responderA(x.no);
@@ -1906,7 +1934,7 @@
       });
 
       if (!usuarios.length) {
-        cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay usuarios que coincidan con el filtro.' }));
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'sin resultados.' }));
         return;
       }
 
@@ -1968,10 +1996,10 @@
         }
 
         var acciones = [
-          el('a', { href: '#perfil-' + encodeURIComponent(u.username), texto: '[ ver perfil ]' })
+          el('a', { href: '#perfil-' + encodeURIComponent(u.username), texto: 'ver perfil' })
         ];
         if (u.banner) {
-          var verBn = el('a', { href: '#', texto: '[ ver banner ]' });
+          var verBn = el('a', { href: '#', texto: 'ver banner' });
           verBn.addEventListener('click', function (e) {
             e.preventDefault();
             abrirLightbox(u.banner);
@@ -1983,7 +2011,7 @@
           var btnMod = el('a', {
             href: '#',
             clase: u.es_moderador ? 'btn-borrar' : 'btn-conectar',
-            texto: u.es_moderador ? '[ quitar moderador ]' : '[ hacer moderador ]'
+            texto: u.es_moderador ? 'quitar moderador' : 'hacer moderador'
           });
           btnMod.addEventListener('click', async function (e) {
             e.preventDefault();
@@ -2009,16 +2037,16 @@
           });
           acciones.push(btnMod);
 
-          var btnDelUser = el('a', { href: '#', clase: 'btn-borrar', texto: '[ eliminar cuenta ]' });
+          var btnDelUser = el('a', { href: '#', clase: 'btn-borrar', texto: 'eliminar cuenta' });
           btnDelUser.addEventListener('click', async function (e) {
             e.preventDefault();
             if (btnDelUser.dataset.confirmado !== '1') {
               btnDelUser.dataset.confirmado = '1';
-              btnDelUser.textContent = '[ ¿confirmar eliminación de @' + u.username + '? ]';
+              btnDelUser.textContent = '¿confirmar eliminación de @' + u.username + '?';
               setTimeout(function () {
                 if (btnDelUser.parentNode) {
                   btnDelUser.dataset.confirmado = '';
-                  btnDelUser.textContent = '[ eliminar cuenta ]';
+                  btnDelUser.textContent = 'eliminar cuenta';
                 }
               }, 4000);
               return;
@@ -2047,7 +2075,7 @@
         return [t.no, t.titulo, t.descripcion, t.nombre, t.autor_username || '', t.autor_id].join(' ').toLowerCase().indexOf(q) >= 0;
       });
       if (!tabs.length) {
-        cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay tablones con ese filtro.' }));
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'sin resultados.' }));
         return;
       }
       tabs.forEach(function (t) {
@@ -2066,13 +2094,13 @@
         return [a.actor_id || '', a.actor_username || '', a.accion || '', a.detalle || '', a.ip || '', a.idioma || '', a.user_agent || ''].join(' ').toLowerCase().indexOf(q) >= 0;
       });
       if (!logs.length) {
-        cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay registros de actividad con ese filtro.' }));
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'sin resultados.' }));
         return;
       }
       logs.forEach(function (a) {
         var quien = a.actor_username ? '@' + a.actor_username + ' (#' + (a.actor_id || '?') + ')' : 'invitado #' + (a.actor_id || '?');
         cont.appendChild(el('div', { clase: 'tablero-resultado' }, [
-          el('strong', { texto: '[' + a.accion + '] ' }),
+          el('strong', { texto: a.accion + ' ' }),
           el('span', { texto: quien + ' · ' + formatoFechaCompleta(a.fecha) }),
           el('p', { clase: 'contenido', texto: a.detalle || '(sin detalle)' }),
           el('p', {
@@ -2087,12 +2115,12 @@
         return [p.no, p.titulo, p.tipo || '', p.nombre, p.autor_username || '', p.autor_id].join(' ').toLowerCase().indexOf(q) >= 0;
       });
       if (!posts.length) {
-        cont.appendChild(el('p', { clase: 'vacio', texto: 'no hay posts con ese filtro.' }));
+        cont.appendChild(el('p', { clase: 'vacio', texto: 'sin resultados.' }));
         return;
       }
       posts.forEach(function (p) {
         var etiquetaTipo = p.tipo === 'bitacora'
-          ? ' [blog · ' + ((p.total_partes || 0) + 1) + ' partes]'
+          ? ' (blog · ' + ((p.total_partes || 0) + 1) + ' partes)'
           : '';
         cont.appendChild(el('div', { clase: 'tablero-resultado' }, [
           el('a', { href: '#hilo-' + p.no, texto: 'no.' + p.no + ' · ' + p.titulo + etiquetaTipo }),
@@ -2176,18 +2204,18 @@
     $('titulo').placeholder = esTablero
       ? 'ej: música, arte, videojuegos...'
       : esBitacora
-        ? 'ej: crónica de viaje, investigación, diario...'
+        ? 'título del blog...'
         : 'escribe un título claro...';
     $('label-contenido').textContent = esTablero
       ? 'descripción del tablón *'
       : esBitacora
-        ? 'primera entrega / introducción *'
+        ? 'primera parte *'
         : 'contenido *';
     $('contenido').maxLength = esTablero ? 2000 : 5000;
     $('contenido').placeholder = esTablero
       ? '¿de qué trata este tablón?'
       : esBitacora
-        ? 'escribe la primera parte (luego podrás seguir agregando entregas debajo)...'
+        ? 'escribe la primera parte...'
         : 'escribe aquí tu mensaje...';
     $('btn-publicar').textContent = esTablero
       ? 'crear tablón'
@@ -2219,7 +2247,6 @@
 
   $('logo').addEventListener('click', function (e) {
     e.preventDefault();
-    estado.tipoBusqueda = 'posteos';
     limpiarFiltros();
     ir('');
   });
@@ -2304,8 +2331,8 @@
     $('campo-auth-username').hidden = esRec;
     $('auth-username').required = !esRec;
     $('label-auth-username').textContent = esReg
-      ? 'nombre de usuario (cualquier carácter) *'
-      : 'nombre de usuario o correo *';
+      ? 'nombre de usuario *'
+      : 'usuario o correo *';
     $('auth-username').maxLength = esReg ? 30 : 120;
 
     $('campo-auth-email').hidden = !(esReg || esRec);
@@ -2322,10 +2349,10 @@
       $('link-olvide-clave-wrap').hidden = modo !== 'login';
     }
     $('btn-auth-submit').textContent = esReg
-      ? 'crear cuenta y entrar'
+      ? 'crear cuenta'
       : esRec
-        ? 'cambiar contraseña y entrar'
-        : 'entrar a mi cuenta';
+        ? 'cambiar contraseña'
+        : 'entrar';
   }
 
   if ($('tab-auth-login')) {
@@ -2437,7 +2464,7 @@
 
         var btnRec = $('btn-auth-submit');
         btnRec.disabled = true;
-        btnRec.textContent = 'actualizando clave...';
+        btnRec.textContent = 'actualizando...';
 
         try {
           var resRec = await fetch('/api/auth/recuperar/confirmar', {
@@ -2469,7 +2496,7 @@
           mostrarAviso($('vista-acceso'), 'error de red al cambiar la contraseña.', true);
         } finally {
           btnRec.disabled = false;
-          btnRec.textContent = 'cambiar contraseña y entrar';
+          btnRec.textContent = 'cambiar contraseña';
         }
         return;
       }
@@ -2523,12 +2550,12 @@
         mostrarAviso($('vista-acceso'), 'error de red al autenticar.', true);
       } finally {
         btn.disabled = false;
-        btn.textContent = $('auth-modo').value === 'registro' ? 'crear cuenta y entrar' : 'entrar a mi cuenta';
+        btn.textContent = $('auth-modo').value === 'registro' ? 'crear cuenta' : 'entrar';
       }
     });
   }
 
-  // Editor de perfil (Nombre, Avatar, Sin marco PNG, Banner, Bio)
+  // Editor de perfil
   if ($('btn-cancelar-perfil')) {
     $('btn-cancelar-perfil').addEventListener('click', function () {
       estado.editandoPerfil = false;
@@ -2543,7 +2570,7 @@
 
       var nuevoNombre = $('edit-username').value.trim();
       if (!nuevoNombre) {
-        mostrarAviso($('perfil-editor-box'), 'el nombre de perfil no puede estar vacío.', true);
+        mostrarAviso($('perfil-editor-box'), 'el nombre no puede estar vacío.', true);
         return;
       }
 
@@ -2584,12 +2611,12 @@
         perfilActualUsuario = '';
         await cargarDatosDesdeServidor(true);
         ir('perfil-' + encodeURIComponent(data.cuenta.username));
-        mostrarAviso($('vista-perfil'), 'perfil actualizado correctamente.', false);
+        mostrarAviso($('vista-perfil'), 'perfil actualizado.', false);
       } catch (err) {
         mostrarAviso($('perfil-editor-box'), 'error de red al guardar el perfil.', true);
       } finally {
         btn.disabled = false;
-        btn.textContent = 'guardar cambios';
+        btn.textContent = 'guardar';
       }
     });
   }
@@ -2633,7 +2660,7 @@
           return;
         }
         $('form-cambiar-password').reset();
-        mostrarAviso($('perfil-editor-box'), data.mensaje || 'contraseña actualizada correctamente.', false);
+        mostrarAviso($('perfil-editor-box'), data.mensaje || 'contraseña actualizada.', false);
       } catch (err) {
         mostrarAviso($('perfil-editor-box'), 'error de red al cambiar contraseña.', true);
       } finally {
@@ -2682,15 +2709,11 @@
     });
   });
 
-  // Selector de tipo de búsqueda (posteos / tablones / usuarios)
+  // Selector de tipo de búsqueda (solo cambia la selección dentro del buscador abierto, NO cambia la vista hasta enviar)
   function seleccionarTipoBusqueda(nuevoTipo) {
     estado.tipoBusqueda = nuevoTipo;
-    estado.pagina = 1;
     actualizarTabsBusqueda();
-    if (nuevoTipo === 'usuarios') {
-      buscarUsuariosEnServidor($('q').value.trim());
-    }
-    volverAlListado();
+    if ($('q')) $('q').focus();
   }
 
   if ($('busq-tipo-posteos')) {
@@ -2708,7 +2731,6 @@
   });
 
   $('btn-limpiar-q').addEventListener('click', function () {
-    estado.tipoBusqueda = 'posteos';
     limpiarFiltros();
     render();
   });
@@ -2716,6 +2738,7 @@
   $('form-busqueda').addEventListener('submit', function (e) {
     e.preventDefault();
     estado.texto = $('q').value.trim().toLowerCase();
+    estado.busquedaEjecutada = true;
     estado.pagina = 1;
     if (estado.tipoBusqueda === 'usuarios') {
       buscarUsuariosEnServidor(estado.texto);
@@ -2725,7 +2748,6 @@
 
   $('quitar-filtro').addEventListener('click', function (e) {
     e.preventDefault();
-    estado.tipoBusqueda = 'posteos';
     limpiarFiltros();
     render();
   });
@@ -2755,8 +2777,8 @@
           mostrarAviso(
             $('centro'),
             nuevoEstado
-              ? 'seguidores bloqueados: nadie nuevo podrá seguirte.'
-              : 'seguidores activados: otros usuarios pueden seguirte.',
+              ? 'seguidores bloqueados.'
+              : 'seguidores activados.',
             false
           );
         }
@@ -2780,8 +2802,8 @@
           mostrarAviso(
             $('centro'),
             nuevoPrivada
-              ? 'cuenta privada: solo tus amigos mutuos podrán ver tus publicaciones.'
-              : 'cuenta pública: todos pueden ver tus publicaciones.',
+              ? 'cuenta privada.'
+              : 'cuenta pública.',
             false
           );
         }
@@ -2801,17 +2823,17 @@
       var btn = $('mp-eliminar-contacto');
       if (btn.dataset.confirmado !== '1') {
         btn.dataset.confirmado = '1';
-        btn.textContent = '[ ¿confirmar dejar de seguir? ]';
+        btn.textContent = '¿confirmar dejar de seguir?';
         setTimeout(function () {
           if (btn.parentNode) {
             btn.dataset.confirmado = '';
-            btn.textContent = '[ dejar de seguir ]';
+            btn.textContent = 'dejar de seguir';
           }
         }, 3500);
         return;
       }
       btn.dataset.confirmado = '';
-      btn.textContent = '[ dejar de seguir ]';
+      btn.textContent = 'dejar de seguir';
       if (!estado.chatActivo) return;
       await dejarDeSeguirUsuario(estado.chatActivo);
     });
@@ -2976,7 +2998,6 @@
       formData.append('titulo', titulo);
       formData.append('contenido', contenido);
       if (archivo) formData.append('thumbnail', archivo);
-      // Si estás dentro de un tablón, el post se publica automáticamente en ese tablón; si no, en el foro libre
       if (tipo === 'post' && r.vista === 'tablero' && r.tablero) {
         formData.append('tablero', String(r.tablero));
       }
@@ -3002,7 +3023,6 @@
       if ($('bitacora-permite-comentarios')) $('bitacora-permite-comentarios').checked = true;
       limpiarPreviewArchivo('crear');
       $('details-crear').open = false;
-      estado.tipoBusqueda = 'posteos';
       limpiarFiltros();
 
       if (tipo === 'tablero') {
