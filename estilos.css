@@ -1,5 +1,5 @@
 /* =====================================================
-DAITHONA - estilos.css (v3.2)
+DAITHONA - estilos.css (v3.3)
 Estética 2chan / Frutiger Aero en tonos celestes
 ===================================================== */
 
@@ -278,6 +278,29 @@ width: 100%;
 padding: 0 10px;
 }
 
+.busqueda-tipos {
+display: grid;
+grid-template-columns: repeat(3, 1fr);
+gap: 3px;
+margin-bottom: 6px;
+}
+
+.tab-busqueda {
+background: rgba(255, 255, 255, 0.85);
+color: var(--azul-enlace);
+border: 1px solid #7abdf2;
+text-shadow: none;
+padding: 3px 2px;
+font-size: 10px;
+text-align: center;
+}
+
+.tab-busqueda.activo {
+background: var(--acento-celeste);
+color: #ffffff;
+border-color: var(--acento-celeste-oscuro);
+}
+
 #form-busqueda label {
 display: block;
 margin-bottom: 4px;
@@ -470,7 +493,8 @@ margin-bottom: 8px;
 #form-crear label,
 #form-responder label,
 #form-continuar-bitacora label,
-#form-editar-perfil label {
+#form-editar-perfil label,
+#form-cambiar-password label {
 display: block;
 margin-bottom: 8px;
 font-size: 11px;
@@ -488,7 +512,9 @@ margin-bottom: 0;
 #form-responder input[type="text"],
 #form-responder textarea,
 #form-continuar-bitacora textarea,
-#form-editar-perfil textarea {
+#form-editar-perfil input[type="text"],
+#form-editar-perfil textarea,
+#form-cambiar-password input[type="password"] {
 margin-top: 3px;
 font-weight: normal;
 }
@@ -759,7 +785,7 @@ font-size: 12px;
 margin: 0 3px;
 }
 
-/* ---------- Centro: Info de Tablero ---------- */
+/* ---------- Centro: Info de Tablón ---------- */
 #info-tablero .cuerpo {
 padding: 12px;
 }
@@ -892,7 +918,7 @@ align-items: center;
 font-size: 11px;
 }
 
-/* ---------- Columna Derecha: Tableros + Sesión ---------- */
+/* ---------- Columna Derecha: Tablones + Sesión ---------- */
 #orden-tableros {
 text-align: center;
 font-size: 11px;
@@ -965,7 +991,7 @@ font-size: 11px;
 color: #126132;
 }
 
-/* ---------- Buscador de Usuarios para Agregar Amigos ---------- */
+/* ---------- Vista de Amigos y Tarjetas de Usuario ---------- */
 #vista-amigos .barra-superior-vista {
 background: var(--panel-central-bg);
 border: 1px solid var(--azul-borde);
@@ -975,16 +1001,6 @@ padding: 6px 12px;
 
 .amigos-cuerpo {
 padding: 6px 12px 12px;
-}
-
-.amigos-buscador-fila {
-display: flex;
-gap: 8px;
-margin-bottom: 10px;
-}
-
-.amigos-buscador-fila input {
-flex: 1;
 }
 
 .usuario-card-item {
@@ -1227,6 +1243,13 @@ background: #ffffff;
 flex-shrink: 0;
 }
 
+.sesion-avatar.sin-marco {
+border: 0 !important;
+background: transparent !important;
+border-radius: 0 !important;
+object-fit: contain;
+}
+
 .sesion-avatar-fallback {
 width: 34px;
 height: 34px;
@@ -1338,6 +1361,17 @@ object-fit: cover;
 display: block;
 }
 
+/* Avatar PNG sin marco ni fondo blanco */
+.perfil-avatar-wrap img.sin-marco {
+border: 0 !important;
+box-shadow: none !important;
+background: transparent !important;
+border-radius: 0 !important;
+object-fit: contain;
+width: 84px;
+height: 84px;
+}
+
 .perfil-avatar-fallback {
 background: linear-gradient(180deg, #6cc4ff 0%, #2f8de4 100%);
 color: #ffffff;
@@ -1387,7 +1421,8 @@ margin-bottom: 6px;
 padding: 4px 12px 12px;
 }
 
-#form-editar-perfil {
+#form-editar-perfil,
+.subform-password {
 padding: 6px 12px 12px;
 }
 
@@ -1412,7 +1447,7 @@ border: 1px solid #7abdf2;
 text-shadow: none;
 }
 
-/* Vista de Acceso / Registro */
+/* Vista de Acceso / Registro / Recuperación */
 .acceso-cuerpo {
 padding: 6px 14px 14px;
 }
@@ -1428,6 +1463,7 @@ margin-bottom: 10px;
 
 .acceso-tabs {
 display: flex;
+flex-wrap: wrap;
 gap: 6px;
 margin-bottom: 10px;
 border-bottom: 1px dotted #7abdf2;
@@ -1460,6 +1496,11 @@ flex: 1;
 
 .auth-email-fila button {
 white-space: nowrap;
+}
+
+.auth-olvide-wrap {
+margin: 4px 0 8px;
+font-size: 11px;
 }
 
 .acceso-botones {
