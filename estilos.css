@@ -1,6 +1,7 @@
 /* =====================================================
-DAITHONA - estilos.css (Completo v3.6)
-Estética Frutiger Aero / 2chan clásico
+DAITHONA - estilos.css (v3.7)
+Paleta celeste y azul pura, encabezados rectos sin
+festoneado blanco y bordes continuos sin líneas punteadas.
 ===================================================== */
 
 :root {
@@ -9,19 +10,18 @@ Estética Frutiger Aero / 2chan clásico
 --azul-borde: #2f8de4;
 --azul-borde-suave: #7abdf2;
 --azul-enlace: #1659b5;
+--azul-enlace-hover: #0a3b82;
 --azul-texto: #13355e;
 --azul-texto-suave: #3d6ea8;
 --acento-celeste: #2f8de4;
 --acento-celeste-oscuro: #1659b5;
 --celeste-claro-texto: #4ca5f2;
---celeste-claro-hover: #7cc4ff;
---rosa-acento: #e8458b;
---rosa-oscuro: #c4276b;
+--celeste-claro-hover: #2f8de4;
 --verde-positivo: #1b8747;
 
---panel-lateral-bg: rgba(158, 212, 253, 0.82);
---panel-central-bg: rgba(238, 248, 255, 0.91);
---superficie-blanca: rgba(255, 255, 255, 0.88);
+--panel-lateral-bg: rgba(158, 212, 253, 0.84);
+--panel-central-bg: rgba(238, 248, 255, 0.92);
+--superficie-blanca: rgba(255, 255, 255, 0.9);
 --burbuja-mia: #dcf4ff;
 --burbuja-otro: rgba(246, 251, 255, 0.96);
 
@@ -69,13 +69,14 @@ transition: color 0.12s ease;
 }
 
 a:hover {
-color: var(--rosa-acento);
+color: var(--azul-enlace-hover);
 text-decoration: underline;
 }
 
 a.activo {
-color: var(--rosa-acento);
+color: var(--azul-enlace-hover);
 font-weight: bold;
+text-decoration: underline;
 }
 
 h2,
@@ -87,7 +88,7 @@ margin-top: 0;
 
 hr {
 border: 0;
-border-top: 1px dotted #7bb8ee;
+border-top: 1px solid #8ec5f4;
 margin: 10px 0;
 }
 
@@ -139,14 +140,15 @@ font-weight: bold;
 }
 
 #accesos-derecha a:hover {
-background: rgba(196, 230, 255, 0.92);
-color: var(--acento-celeste-oscuro);
+background: rgba(196, 230, 255, 0.94);
+color: var(--azul-enlace-hover);
 text-decoration: none;
 }
 
 #accesos-derecha a.activo {
 background: var(--azul-header);
 color: #ffffff;
+text-decoration: none;
 text-shadow: 0 1px 1px rgba(20, 90, 170, 0.65);
 }
 
@@ -203,7 +205,7 @@ margin-bottom: 12px;
 overflow: hidden;
 }
 
-/* Encabezados con borde festoneado estilo 2chan */
+/* Encabezados rectangulares rectos y lisos */
 #calendario h2,
 #ayuda-lateral h2,
 #tableros h2,
@@ -214,17 +216,14 @@ overflow: hidden;
 #details-busqueda > summary,
 #details-crear > summary {
 background-color: var(--azul-header);
-background-image: radial-gradient(circle at 6px 100%, rgba(238, 248, 255, 0.9) 3px, transparent 3.5px);
-background-size: 12px 6px;
-background-repeat: repeat-x;
-background-position: bottom;
+border-bottom: 1px solid var(--azul-borde);
 color: #ffffff;
 font-size: 11px;
 font-weight: bold;
 letter-spacing: 2.5px;
 text-align: center;
 text-shadow: 0 1px 1px rgba(20, 90, 170, 0.65);
-padding: 5px 8px 8px;
+padding: 6px 8px;
 margin-bottom: 8px;
 }
 
@@ -233,6 +232,7 @@ margin-bottom: 8px;
 cursor: pointer;
 list-style: none;
 margin-bottom: 0;
+border-bottom: 0;
 user-select: none;
 }
 
@@ -244,6 +244,7 @@ display: none;
 #details-busqueda[open] > summary,
 #details-crear[open] > summary {
 margin-bottom: 8px;
+border-bottom: 1px solid var(--azul-borde);
 }
 
 /* ---------- Controles de Formulario Globales ---------- */
@@ -315,7 +316,7 @@ text-shadow: none;
 
 .btn-secundario:hover:not(:disabled) {
 background: #ffffff;
-color: var(--acento-celeste);
+color: var(--azul-enlace-hover);
 border-color: var(--acento-celeste);
 }
 
@@ -332,7 +333,7 @@ margin-bottom: 6px;
 }
 
 .tab-busqueda {
-background: rgba(255, 255, 255, 0.85);
+background: rgba(255, 255, 255, 0.88);
 color: var(--azul-enlace);
 border: 1px solid #7abdf2;
 border-radius: var(--radio-chico);
@@ -348,7 +349,7 @@ text-overflow: ellipsis;
 
 .tab-busqueda:hover {
 background: #ffffff;
-color: var(--acento-celeste-oscuro);
+color: var(--azul-enlace-hover);
 }
 
 .tab-busqueda.activo {
@@ -390,7 +391,7 @@ line-height: 1;
 }
 
 #btn-limpiar-q:hover {
-color: var(--celeste-claro-texto);
+color: var(--azul-enlace-hover);
 }
 
 /* ---------- Calendario (Columna Izquierda) ---------- */
@@ -433,7 +434,7 @@ font-weight: bold;
 }
 
 #cal-tabla td.seleccionado {
-background: var(--rosa-acento);
+background: var(--acento-celeste);
 color: #ffffff;
 border-radius: 2px;
 }
@@ -482,13 +483,14 @@ display: none;
 }
 
 .faq-item summary:hover {
-color: var(--rosa-acento);
+color: var(--azul-enlace-hover);
+text-decoration: underline;
 }
 
 .faq-item[open] summary {
-color: var(--rosa-acento);
+color: var(--azul-enlace-hover);
 margin-bottom: 4px;
-border-bottom: 1px dotted #9ecdf5;
+border-bottom: 1px solid #9ecdf5;
 padding-bottom: 3px;
 }
 
@@ -514,7 +516,7 @@ margin: 0;
 
 #lista-tableros li {
 padding: 3px 0;
-border-bottom: 1px dotted rgba(75, 160, 232, 0.35);
+border-bottom: 1px solid rgba(75, 160, 232, 0.35);
 display: flex;
 justify-content: space-between;
 align-items: baseline;
@@ -541,7 +543,7 @@ white-space: nowrap;
 /* ---------- Panel de Sesión y Privacidad (Columna Derecha) ---------- */
 .sesion-cuenta-box {
 padding: 2px 10px 8px;
-border-bottom: 1px dotted rgba(75, 160, 232, 0.45);
+border-bottom: 1px solid rgba(75, 160, 232, 0.45);
 font-size: 11px;
 }
 
@@ -638,7 +640,7 @@ align-items: center;
 gap: 6px;
 padding: 5px 10px;
 font-size: 11px;
-border-bottom: 1px dotted rgba(75, 160, 232, 0.45);
+border-bottom: 1px solid rgba(75, 160, 232, 0.45);
 }
 
 .sesion-fila:last-child {
@@ -656,12 +658,12 @@ display: flex;
 flex-wrap: wrap;
 gap: 6px;
 margin-bottom: 10px;
-border-bottom: 1px dotted #7abdf2;
+border-bottom: 1px solid #7abdf2;
 padding-bottom: 8px;
 }
 
 .tab-creacion {
-background: rgba(255, 255, 255, 0.85);
+background: rgba(255, 255, 255, 0.88);
 color: var(--azul-enlace);
 border: 1px solid #7abdf2;
 text-shadow: none;
@@ -670,20 +672,20 @@ padding: 4px 12px;
 
 .tab-creacion:hover {
 background: #ffffff;
-color: var(--acento-celeste-oscuro);
+color: var(--azul-enlace-hover);
 }
 
 .tab-creacion.activo {
-background: var(--rosa-acento);
+background: var(--acento-celeste);
 color: #ffffff;
-border-color: var(--rosa-oscuro);
+border-color: var(--acento-celeste-oscuro);
 }
 
 .bitacora-opcion-box {
 margin-bottom: 8px;
 padding: 5px 8px;
-background: rgba(255, 255, 255, 0.72);
-border: 1px dotted #7abdf2;
+background: rgba(255, 255, 255, 0.78);
+border: 1px solid #7abdf2;
 border-radius: var(--radio-chico);
 }
 
@@ -762,7 +764,7 @@ gap: 4px;
 margin-top: 4px;
 padding: 6px 8px;
 background: var(--superficie-blanca);
-border: 1px dotted #4ba0e8;
+border: 1px solid #4ba0e8;
 border-radius: var(--radio-chico);
 display: inline-flex;
 align-items: center;
@@ -898,11 +900,11 @@ color: var(--azul-enlace);
 
 .badge-bitacora {
 font-size: 10px;
-background: rgba(232, 69, 139, 0.14);
-border: 1px solid rgba(232, 69, 139, 0.55);
+background: rgba(92, 184, 246, 0.24);
+border: 1px solid #4ba0e8;
 border-radius: 2px;
 padding: 0 5px;
-color: var(--rosa-oscuro);
+color: var(--azul-enlace);
 font-weight: bold;
 }
 
@@ -928,7 +930,7 @@ color: var(--verde-positivo);
 }
 
 .enlace-perfil-autor:hover strong {
-color: var(--rosa-acento);
+color: var(--azul-enlace-hover);
 }
 
 .contenido {
@@ -953,7 +955,6 @@ color: var(--azul-texto-suave);
 .btn-borrar {
 color: var(--celeste-claro-texto);
 font-size: 11px;
-text-shadow: 0 1px 0 rgba(255, 255, 255, 0.85);
 }
 
 .btn-borrar:hover {
@@ -979,7 +980,7 @@ font-size: 11px;
 font-weight: bold;
 letter-spacing: 1px;
 color: var(--azul-enlace);
-border-bottom: 1px dotted #7abdf2;
+border-bottom: 1px solid #7abdf2;
 padding-bottom: 4px;
 margin: 10px 0 8px;
 }
@@ -1022,7 +1023,8 @@ font-size: 11px;
 }
 
 #paginacion strong {
-color: var(--rosa-acento);
+color: var(--azul-enlace-hover);
+text-decoration: underline;
 }
 
 /* ---------- Lectura de Hilos, Blogs y Respuestas ---------- */
@@ -1036,7 +1038,7 @@ justify-content: space-between;
 align-items: center;
 margin-bottom: 8px;
 padding-bottom: 5px;
-border-bottom: 1px dotted #7abdf2;
+border-bottom: 1px solid #7abdf2;
 font-size: 11px;
 }
 
@@ -1057,7 +1059,7 @@ font-weight: bold;
 }
 
 #hilo-post {
-background: rgba(255, 255, 255, 0.76);
+background: rgba(255, 255, 255, 0.78);
 border: 1px solid #8ac6f5;
 border-radius: var(--radio-chico);
 padding: 6px 10px;
@@ -1071,9 +1073,9 @@ gap: 8px;
 }
 
 .bitacora-entrega {
-background: rgba(255, 255, 255, 0.86);
+background: rgba(255, 255, 255, 0.88);
 border: 1px solid #7abdf2;
-border-left: 3px solid var(--rosa-acento);
+border-left: 3px solid var(--acento-celeste);
 border-radius: var(--radio-chico);
 padding: 8px 10px;
 }
@@ -1088,7 +1090,7 @@ margin-bottom: 6px;
 }
 
 .bitacora-entrega-cab strong {
-color: var(--rosa-oscuro);
+color: var(--azul-enlace);
 }
 
 .bitacora-entrega img {
@@ -1104,8 +1106,8 @@ cursor: pointer;
 
 #continuar-bitacora {
 margin-top: 10px;
-background: rgba(255, 255, 255, 0.75);
-border: 1px dotted #4ba0e8;
+background: rgba(255, 255, 255, 0.78);
+border: 1px solid #4ba0e8;
 border-radius: var(--radio-chico);
 padding: 8px 10px;
 }
@@ -1113,7 +1115,7 @@ padding: 8px 10px;
 #continuar-bitacora summary {
 font-weight: bold;
 cursor: pointer;
-color: var(--rosa-oscuro);
+color: var(--azul-enlace);
 margin-bottom: 8px;
 }
 
@@ -1126,7 +1128,7 @@ margin-bottom: 8px;
 }
 
 .respuesta {
-background: rgba(206, 234, 255, 0.74);
+background: rgba(206, 234, 255, 0.76);
 border: 1px solid var(--azul-borde-suave);
 border-radius: var(--radio-chico);
 padding: 7px 10px;
@@ -1160,7 +1162,7 @@ gap: 10px;
 
 #responder {
 margin-top: 12px;
-border-top: 1px dotted var(--azul-header);
+border-top: 1px solid var(--azul-header);
 padding-top: 8px;
 }
 
@@ -1239,7 +1241,7 @@ font-size: 11px;
 }
 
 #mp-chat-mensajes {
-background: rgba(255, 255, 255, 0.93);
+background: rgba(255, 255, 255, 0.94);
 border: 1px solid #6ab2ee;
 border-radius: var(--radio-chico);
 height: 320px;
@@ -1286,7 +1288,7 @@ color: var(--verde-positivo);
 }
 
 .mp-msg.otro .mp-msg-autor {
-color: var(--rosa-oscuro);
+color: var(--azul-enlace);
 }
 
 .mp-msg-img {
@@ -1314,7 +1316,7 @@ display: inline-flex;
 align-items: center;
 gap: 8px;
 background: var(--superficie-blanca);
-border: 1px dotted #4ba0e8;
+border: 1px solid #4ba0e8;
 border-radius: var(--radio-chico);
 padding: 4px 8px;
 margin-bottom: 6px;
@@ -1462,7 +1464,7 @@ display: flex;
 flex-wrap: wrap;
 gap: 6px;
 margin-bottom: 10px;
-border-bottom: 1px dotted #7abdf2;
+border-bottom: 1px solid #7abdf2;
 padding-bottom: 8px;
 }
 
@@ -1571,8 +1573,8 @@ display: grid;
 grid-template-columns: 1fr 1fr;
 gap: 4px 12px;
 font-size: 11px;
-background: rgba(238, 248, 255, 0.7);
-border: 1px dotted #8ac6f5;
+background: rgba(238, 248, 255, 0.78);
+border: 1px solid #8ac6f5;
 border-radius: var(--radio-chico);
 padding: 6px 8px;
 margin-bottom: 6px;
