@@ -1,9 +1,10 @@
 /* =====================================================
-   DAITHONA - server.js (v2.6 Completo)
+   DAITHONA - server.js (v3.0 Completo)
    Backend permanente con PostgreSQL (Neon), cuentas
    verificadas por correo (Brevo o Resend), sistema de
-   amigos, privacidad de cuenta, chats y roles de
-   administrador y moderador.
+   seguidores / seguimiento mutuo (amigos), recuperación
+   de contraseña por correo, tablones para usuarios
+   registrados (máx. 3/día) y roles de admin/moderador.
    ===================================================== */
 
 const express = require('express');
@@ -73,18 +74,22 @@ setInterval(() => {
 
 const limitadorPublicar = crearRateLimiter(60 * 1000, 12, 'Estás publicando demasiado rápido. Espera unos segundos.');
 const limitadorMP = crearRateLimiter(30 * 1000, 25, 'Demasiados mensajes seguidos. Espera un momento.');
-const limitadorAuth = crearRateLimiter(60 * 1000, 8, 'Demasiados intentos. Espera 1 minuto.');
+const limitadorAuth = crearRateLimiter(60 * 1000, 10, 'Demasiados intentos. Espera 1 minuto.');
 
-// 3. Validación real de imágenes mediante Magic Bytes
+// 3. Validación real de imágenes mediante Magic Bytes (soporte completo PNG, JPG, GIF, WEBP)
 function detectarTipoImagenReal(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
+  // JPEG
   if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return 'image/jpeg';
+  // PNG (incluye PNG-8, PNG-24, PNG-32 con transparencia alfa y APNG)
   if (
     buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47 &&
     buffer[4] === 0x0d && buffer[5] === 0x0a && buffer[6] === 0x1a && buffer[7] === 0x0a
   ) return 'image/png';
+  // GIF
   const header6 = buffer.subarray(0, 6).toString('ascii');
   if (header6 === 'GIF87a' || header6 === 'GIF89a') return 'image/gif';
+  // WEBP
   const riff = buffer.subarray(0, 4).toString('ascii');
   const webp = buffer.subarray(8, 12).toString('ascii');
   if (riff === 'RIFF' && webp === 'WEBP') return 'image/webp';
@@ -96,7 +101,7 @@ function archivoADataUrlSegura(file) {
   const mimeReal = detectarTipoImagenReal(file.buffer);
   if (!mimeReal) {
     return {
-      error: 'El archivo no es una imagen válida (solo JPG, PNG, WEBP o GIF reales).',
+      error: 'El archivo no es una imagen válida (solo PNG, JPG, WEBP o GIF reales).',
       dataUrl: null
     };
   }
@@ -108,7 +113,7 @@ function archivoADataUrlSegura(file) {
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 2 * 1024 * 1024 }
+  limits: { fileSize: 5 * 1024 * 1024 } // 5 MB para permitir PNG transparentes de buena calidad
 });
 
 // 4. Migraciones no destructivas de PostgreSQL
@@ -129,6 +134,7 @@ async function inicializarBD() {
       email TEXT,
       es_admin BOOLEAN NOT NULL DEFAULT FALSE,
       es_moderador BOOLEAN NOT NULL DEFAULT FALSE,
+      sin_marco_avatar BOOLEAN NOT NULL DEFAULT FALSE,
       password_hash TEXT NOT NULL,
       password_salt TEXT NOT NULL,
       user_id TEXT NOT NULL UNIQUE,
@@ -245,6 +251,17 @@ async function inicializarBD() {
   `);
 
   await pool.query(`
+    CREATE TABLE IF NOT EXISTS seguimientos (
+      id SERIAL PRIMARY KEY,
+      seguidor_id TEXT NOT NULL,
+      seguidor_nombre TEXT NOT NULL,
+      seguido_id TEXT NOT NULL,
+      fecha TEXT NOT NULL,
+      UNIQUE(seguidor_id, seguido_id)
+    )
+  `);
+
+  await pool.query(`
     CREATE TABLE IF NOT EXISTS mensajes_privados (
       id SERIAL PRIMARY KEY,
       de_id TEXT NOT NULL,
@@ -259,6 +276,7 @@ async function inicializarBD() {
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS email TEXT`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS es_admin BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS es_moderador BOOLEAN NOT NULL DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS sin_marco_avatar BOOLEAN NOT NULL DEFAULT FALSE`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS ultima_conexion TEXT`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS ultima_ip TEXT`);
   await pool.query(`ALTER TABLE usuarios_registrados ADD COLUMN IF NOT EXISTS ultimo_user_agent TEXT`);
@@ -271,6 +289,26 @@ async function inicializarBD() {
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS tipo TEXT NOT NULL DEFAULT 'post'`);
   await pool.query(`ALTER TABLE posts ADD COLUMN IF NOT EXISTS permite_comentarios BOOLEAN NOT NULL DEFAULT TRUE`);
   await pool.query(`ALTER TABLE respuestas ADD COLUMN IF NOT EXISTS autor_username TEXT`);
+
+  // Migrar amistades/solicitudes previas al nuevo sistema de seguimientos sin perder nada
+  const segCountRes = await pool.query('SELECT COUNT(*)::int AS total FROM seguimientos');
+  if (segCountRes.rows[0].total === 0) {
+    const prevSol = await pool.query('SELECT de_id, de_nombre, para_id, estado, fecha FROM solicitudes');
+    for (const s of prevSol.rows) {
+      await pool.query(
+        `INSERT INTO seguimientos (seguidor_id, seguidor_nombre, seguido_id, fecha)
+         VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+        [s.de_id, s.de_nombre || 'usuario', s.para_id, s.fecha]
+      );
+      if (s.estado === 'aceptada') {
+        await pool.query(
+          `INSERT INTO seguimientos (seguidor_id, seguidor_nombre, seguido_id, fecha)
+           VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+          [s.para_id, 'usuario', s.de_id, s.fecha]
+        );
+      }
+    }
+  }
 
   if (ADMIN_EMAIL) {
     await pool.query(
@@ -292,6 +330,7 @@ async function inicializarBD() {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_respuestas_post_no ON respuestas (post_no, no ASC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_bitacora_entregas_post_no ON bitacora_entregas (post_no, no ASC)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_mp_participantes ON mensajes_privados (de_id, para_id, id DESC)`);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_seguimientos_par ON seguimientos (seguidor_id, seguido_id)`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_auditoria_fecha ON auditoria_actividad (id DESC)`);
 
   console.log('Base de datos PostgreSQL (Neon) verificada sin pérdida de datos.');
@@ -323,14 +362,19 @@ async function registrarAuditoria(req, actor, accion, detalle) {
         new Date().toISOString()
       ]
     );
-  } catch (e) {
-    // No interrumpir el flujo principal si falla el log
-  }
+  } catch (e) {}
 }
 
 async function obtenerSiguienteNo() {
   const res = await pool.query('UPDATE secuencia SET ultimo_no = ultimo_no + 1 WHERE id = 1 RETURNING ultimo_no');
   return res.rows[0].ultimo_no;
+}
+
+function limpiarNombreUsuario(raw) {
+  return String(raw || '')
+    .replace(/[\r\n\t\0]/g, ' ')
+    .trim()
+    .slice(0, 30);
 }
 
 function hashearPassword(password, saltExistente) {
@@ -367,9 +411,14 @@ function esStaff(actor) {
   return Boolean(actor && actor.esCuenta && (actor.esAdmin || actor.esModerador));
 }
 
-async function enviarCorreoVerificacion(emailDestino, codigo) {
-  const asunto = `Código de verificación de Daithona: ${codigo}`;
-  const texto = `Hola,\n\nTu código de verificación para crear tu cuenta en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`;
+async function enviarCorreoVerificacion(emailDestino, codigo, motivo) {
+  const esRecuperacion = motivo === 'recuperacion';
+  const asunto = esRecuperacion
+    ? `Código para restablecer tu contraseña en Daithona: ${codigo}`
+    : `Código de verificación de Daithona: ${codigo}`;
+  const texto = esRecuperacion
+    ? `Hola,\n\nTu código para cambiar o recuperar tu contraseña en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`
+    : `Hola,\n\nTu código de verificación para crear tu cuenta en Daithona es: ${codigo}\n\nEste código vence en 15 minutos.`;
 
   if (BREVO_API_KEY) {
     if (!esEmailValido(BREVO_FROM_EMAIL)) {
@@ -445,7 +494,7 @@ async function enviarCorreoVerificacion(emailDestino, codigo) {
     return { ok: true };
   }
 
-  console.log(`[DAITHONA VERIFICACIÓN] Código para ${emailDestino}: ${codigo}`);
+  console.log(`[DAITHONA VERIFICACIÓN] Código (${motivo || 'registro'}) para ${emailDestino}: ${codigo}`);
   return { ok: false, sinConfigurar: true };
 }
 
@@ -461,7 +510,7 @@ async function resolverActor(req) {
   const sessionToken = String(req.headers['x-session-token'] || '').trim();
   if (sessionToken) {
     const res = await pool.query(
-      `SELECT u.id, u.username, u.username_lower, u.email, u.es_admin, u.es_moderador, u.user_id, u.avatar, u.banner, u.bio, u.creado_en
+      `SELECT u.id, u.username, u.username_lower, u.email, u.es_admin, u.es_moderador, u.sin_marco_avatar, u.user_id, u.avatar, u.banner, u.bio, u.creado_en
        FROM sesiones_cuenta s
        JOIN usuarios_registrados u ON u.id = s.usuario_id
        WHERE s.token = $1`,
@@ -473,8 +522,10 @@ async function resolverActor(req) {
         esCuenta: true,
         esAdmin: esUsuarioAdmin(u),
         esModerador: Boolean(u.es_moderador),
+        sinMarcoAvatar: Boolean(u.sin_marco_avatar),
         cuentaId: u.id,
         username: u.username,
+        email: u.email,
         userId: u.user_id,
         avatar: u.avatar,
         banner: u.banner,
@@ -493,8 +544,10 @@ async function resolverActor(req) {
     esCuenta: false,
     esAdmin: false,
     esModerador: false,
+    sinMarcoAvatar: false,
     cuentaId: null,
     username: null,
+    email: null,
     userId: guestId,
     avatar: null,
     banner: null,
@@ -504,19 +557,37 @@ async function resolverActor(req) {
   };
 }
 
-// Helper: obtiene el conjunto de user_id que son amigos (solicitud aceptada) de miId
-async function obtenerSetAmigos(miId) {
-  const set = new Set();
-  if (!miId) return set;
+// Helper: relaciones de seguimiento de miId -> { siguiendoSet, seguidoresSet, amigosSet }
+async function obtenerRelacionesSeguimiento(miId) {
+  const siguiendoSet = new Set();
+  const seguidoresSet = new Set();
+  const amigosSet = new Set();
+  if (!miId) return { siguiendoSet, seguidoresSet, amigosSet };
+
   const res = await pool.query(
-    `SELECT de_id, para_id FROM solicitudes
-     WHERE (de_id = $1 OR para_id = $1) AND estado = 'aceptada'`,
+    `SELECT seguidor_id, seguido_id FROM seguimientos
+     WHERE seguidor_id = $1 OR seguido_id = $1`,
     [miId]
   );
   res.rows.forEach((r) => {
-    set.add(r.de_id === miId ? r.para_id : r.de_id);
+    if (r.seguidor_id === miId) siguiendoSet.add(r.seguido_id);
+    if (r.seguido_id === miId) seguidoresSet.add(r.seguidor_id);
   });
-  return set;
+  siguiendoSet.forEach((id) => {
+    if (seguidoresSet.has(id)) amigosSet.add(id);
+  });
+  return { siguiendoSet, seguidoresSet, amigosSet };
+}
+
+async function sonAmigosMutuos(idA, idB) {
+  if (!idA || !idB || idA === idB) return false;
+  const res = await pool.query(
+    `SELECT COUNT(*)::int AS total FROM seguimientos
+     WHERE (seguidor_id = $1 AND seguido_id = $2)
+        OR (seguidor_id = $2 AND seguido_id = $1)`,
+    [idA, idB]
+  );
+  return res.rows[0].total >= 2;
 }
 
 // 5. Middlewares de seguridad, JSON y archivos estáticos
@@ -548,6 +619,7 @@ app.get('/api/admin/base-datos', async (req, res) => {
           u.email,
           u.es_admin,
           u.es_moderador,
+          u.sin_marco_avatar,
           u.user_id,
           u.avatar,
           u.banner,
@@ -565,7 +637,7 @@ app.get('/api/admin/base-datos', async (req, res) => {
           (SELECT COUNT(*)::int FROM respuestas re WHERE LOWER(re.autor_username) = u.username_lower) AS total_respuestas,
           (SELECT COUNT(*)::int FROM mensajes_privados mp WHERE mp.de_id = u.user_id) AS total_mps_enviados,
           (SELECT COUNT(*)::int FROM mensajes_privados mp WHERE mp.para_id = u.user_id) AS total_mps_recibidos,
-          (SELECT COUNT(*)::int FROM solicitudes s WHERE (s.de_id = u.user_id OR s.para_id = u.user_id) AND s.estado = 'aceptada') AS total_amigos,
+          (SELECT COUNT(*)::int FROM seguimientos s1 JOIN seguimientos s2 ON s1.seguidor_id = s2.seguido_id AND s1.seguido_id = s2.seguidor_id WHERE s1.seguidor_id = u.user_id) AS total_amigos,
           (SELECT COUNT(*)::int FROM sesiones_cuenta sc WHERE sc.usuario_id = u.id) AS sesiones_activas
         FROM usuarios_registrados u
         LEFT JOIN usuarios_privacidad p ON p.user_id = u.user_id
@@ -601,8 +673,8 @@ app.get('/api/admin/base-datos', async (req, res) => {
           (SELECT COUNT(*)::int FROM bitacora_entregas) AS entregas_blog,
           (SELECT COUNT(*)::int FROM respuestas) AS respuestas,
           (SELECT COUNT(*)::int FROM mensajes_privados) AS mensajes_privados,
-          (SELECT COUNT(*)::int FROM solicitudes WHERE estado = 'aceptada') AS amistades_activas,
-          (SELECT COUNT(*)::int FROM solicitudes WHERE estado = 'pendiente') AS solicitudes_pendientes,
+          (SELECT COUNT(*)::int FROM seguimientos) AS seguimientos_totales,
+          (SELECT (COUNT(*)::int / 2) FROM seguimientos s1 JOIN seguimientos s2 ON s1.seguidor_id = s2.seguido_id AND s1.seguido_id = s2.seguidor_id) AS amistades_activas,
           (SELECT COUNT(*)::int FROM sesiones_cuenta) AS sesiones_activas,
           (SELECT COUNT(DISTINCT ip)::int FROM auditoria_actividad WHERE ip IS NOT NULL) AS ips_unicas
       `)
@@ -621,7 +693,6 @@ app.get('/api/admin/base-datos', async (req, res) => {
   }
 });
 
-// Designar o quitar rol de moderador a una cuenta registrada (solo administrador)
 app.post('/api/admin/usuarios/:id/moderador', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -672,7 +743,7 @@ app.delete('/api/admin/usuarios/:id', async (req, res) => {
 
     await pool.query('DELETE FROM usuarios_registrados WHERE id = $1', [id]);
     await pool.query('DELETE FROM usuarios_privacidad WHERE user_id = $1', [u.user_id]);
-    await pool.query('DELETE FROM solicitudes WHERE de_id = $1 OR para_id = $1', [u.user_id]);
+    await pool.query('DELETE FROM seguimientos WHERE seguidor_id = $1 OR seguido_id = $1', [u.user_id]);
     await pool.query('DELETE FROM mensajes_privados WHERE de_id = $1 OR para_id = $1', [u.user_id]);
     await pool.query('UPDATE posts SET autor_username = NULL WHERE LOWER(autor_username) = $1', [u.username_lower]);
     await pool.query('UPDATE tableros SET autor_username = NULL WHERE LOWER(autor_username) = $1', [u.username_lower]);
@@ -685,7 +756,7 @@ app.delete('/api/admin/usuarios/:id', async (req, res) => {
   }
 });
 
-// Buscador de usuarios registrados para agregar amigos
+// Buscador de usuarios registrados (usado por el buscador izquierdo en modo "usuarios")
 app.get('/api/usuarios/buscar', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -695,55 +766,49 @@ app.get('/api/usuarios/buscar', async (req, res) => {
     let uRes;
     if (q) {
       uRes = await pool.query(
-        `SELECT u.username, u.user_id, u.avatar, u.bio, u.es_admin, u.es_moderador,
+        `SELECT u.username, u.user_id, u.avatar, u.sin_marco_avatar, u.bio, u.es_admin, u.es_moderador,
                 COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
                 COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada
          FROM usuarios_registrados u
          LEFT JOIN usuarios_privacidad p ON p.user_id = u.user_id
          WHERE u.username_lower LIKE $1 OR LOWER(u.bio) LIKE $1
          ORDER BY u.username_lower ASC
-         LIMIT 30`,
+         LIMIT 40`,
         ['%' + q + '%']
       );
     } else {
       uRes = await pool.query(
-        `SELECT u.username, u.user_id, u.avatar, u.bio, u.es_admin, u.es_moderador,
+        `SELECT u.username, u.user_id, u.avatar, u.sin_marco_avatar, u.bio, u.es_admin, u.es_moderador,
                 COALESCE(p.ocultar_mp, FALSE) AS ocultar_mp,
                 COALESCE(p.cuenta_privada, FALSE) AS cuenta_privada
          FROM usuarios_registrados u
          LEFT JOIN usuarios_privacidad p ON p.user_id = u.user_id
          ORDER BY u.id DESC
-         LIMIT 20`
+         LIMIT 30`
       );
     }
 
-    const relMap = new Map();
-    if (miId) {
-      const sRes = await pool.query(
-        `SELECT de_id, para_id, estado FROM solicitudes WHERE de_id = $1 OR para_id = $1`,
-        [miId]
-      );
-      sRes.rows.forEach((s) => {
-        const otroId = s.de_id === miId ? s.para_id : s.de_id;
-        if (s.estado === 'aceptada') relMap.set(otroId, 'amigo');
-        else if (s.de_id === miId) relMap.set(otroId, 'pendiente_enviada');
-        else relMap.set(otroId, 'pendiente_recibida');
-      });
-    }
+    const { siguiendoSet, seguidoresSet, amigosSet } = await obtenerRelacionesSeguimiento(miId);
 
     const lista = uRes.rows
       .filter((u) => !miId || u.user_id !== miId)
       .map((u) => {
-        const estadoRelacion = relMap.get(u.user_id) || 'ninguna';
+        let estadoRelacion = 'ninguna';
+        if (amigosSet.has(u.user_id)) estadoRelacion = 'amigo';
+        else if (siguiendoSet.has(u.user_id)) estadoRelacion = 'siguiendo';
+        else if (seguidoresSet.has(u.user_id)) estadoRelacion = 'te_sigue';
+
         return {
+          user_id: u.user_id,
           username: u.username,
           avatar: u.avatar,
+          sin_marco_avatar: Boolean(u.sin_marco_avatar),
           es_admin: Boolean(u.es_admin),
           es_moderador: Boolean(u.es_moderador),
           bio: u.cuenta_privada && estadoRelacion !== 'amigo' ? '' : u.bio,
           cuenta_privada: Boolean(u.cuenta_privada),
           estado_relacion: estadoRelacion,
-          puede_agregar: !u.ocultar_mp && estadoRelacion === 'ninguna'
+          puede_seguir: !u.ocultar_mp || estadoRelacion === 'te_sigue' || estadoRelacion === 'siguiendo' || estadoRelacion === 'amigo'
         };
       });
 
@@ -754,6 +819,7 @@ app.get('/api/usuarios/buscar', async (req, res) => {
   }
 });
 
+// 7. Autenticación: Registro, Login, Recuperación y Cambio de Contraseña
 app.post('/api/auth/enviar-codigo', limitadorAuth, async (req, res) => {
   try {
     const email = String(req.body.email || '').trim();
@@ -791,7 +857,7 @@ app.post('/api/auth/enviar-codigo', limitadorAuth, async (req, res) => {
       [emailLower, email, codigoHash, expiraEn, ahora]
     );
 
-    const envio = await enviarCorreoVerificacion(email, codigo);
+    const envio = await enviarCorreoVerificacion(email, codigo, 'registro');
     if (!envio.ok) {
       if (envio.sinConfigurar) {
         return res.status(503).json({
@@ -810,16 +876,202 @@ app.post('/api/auth/enviar-codigo', limitadorAuth, async (req, res) => {
   }
 });
 
+// Enviar código al correo para recuperar o cambiar contraseña
+app.post('/api/auth/recuperar/enviar-codigo', limitadorAuth, async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim();
+    if (!esEmailValido(email)) {
+      return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+    }
+
+    const emailLower = email.toLowerCase();
+    const uRes = await pool.query(
+      'SELECT id, username FROM usuarios_registrados WHERE LOWER(email) = $1',
+      [emailLower]
+    );
+    if (uRes.rows.length === 0) {
+      return res.status(404).json({ error: 'No existe ninguna cuenta asociada a ese correo electrónico.' });
+    }
+
+    const previo = await pool.query(
+      'SELECT enviado_en FROM codigos_verificacion WHERE email_lower = $1',
+      [emailLower]
+    );
+    const ahora = Date.now();
+    if (previo.rows[0] && (ahora - Number(previo.rows[0].enviado_en)) < 45 * 1000) {
+      return res.status(429).json({ error: 'Espera 45 segundos antes de pedir otro código.' });
+    }
+
+    const codigo = String(crypto.randomInt(100000, 1000000));
+    const codigoHash = hashearCodigo(emailLower, codigo);
+    const expiraEn = ahora + 15 * 60 * 1000;
+
+    await pool.query(
+      `INSERT INTO codigos_verificacion (email_lower, email_original, codigo_hash, expira_en, intentos, enviado_en)
+       VALUES ($1, $2, $3, $4, 0, $5)
+       ON CONFLICT (email_lower) DO UPDATE
+       SET email_original = $2, codigo_hash = $3, expira_en = $4, intentos = 0, enviado_en = $5`,
+      [emailLower, email, codigoHash, expiraEn, ahora]
+    );
+
+    const envio = await enviarCorreoVerificacion(email, codigo, 'recuperacion');
+    if (!envio.ok) {
+      if (envio.sinConfigurar) {
+        return res.status(503).json({
+          error: 'El servidor aún no tiene configurada BREVO_API_KEY o RESEND_API_KEY en Render.'
+        });
+      }
+      return res.status(502).json({
+        error: envio.mensajeError || 'No se pudo enviar el correo.'
+      });
+    }
+
+    res.json({ ok: true, mensaje: 'Código de recuperación enviado a tu correo.' });
+  } catch (err) {
+    console.error('Error al enviar código de recuperación:', err);
+    res.status(500).json({ error: 'Error al enviar el código de recuperación.' });
+  }
+});
+
+// Confirmar código de recuperación y guardar nueva contraseña
+app.post('/api/auth/recuperar/confirmar', limitadorAuth, async (req, res) => {
+  try {
+    const email = String(req.body.email || '').trim();
+    const codigo = String(req.body.codigo || '').trim();
+    const nuevaPassword = String(req.body.nuevaPassword || '');
+    const confirmarPassword = String(req.body.confirmarPassword || '');
+
+    if (!esEmailValido(email)) {
+      return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
+    }
+    if (!/^\d{6}$/.test(codigo)) {
+      return res.status(400).json({ error: 'Ingresa el código de 6 dígitos enviado a tu correo.' });
+    }
+    if (nuevaPassword.length < 1 || nuevaPassword.length > 30) {
+      return res.status(400).json({ error: 'La nueva contraseña debe tener entre 1 y 30 caracteres.' });
+    }
+    if (nuevaPassword !== confirmarPassword) {
+      return res.status(400).json({ error: 'Las contraseñas no coinciden.' });
+    }
+
+    const emailLower = email.toLowerCase();
+    const verifRes = await pool.query(
+      'SELECT * FROM codigos_verificacion WHERE email_lower = $1',
+      [emailLower]
+    );
+    const verif = verifRes.rows[0];
+    if (!verif) {
+      return res.status(400).json({ error: 'Primero solicita un código de verificación para tu correo.' });
+    }
+    if (Date.now() > Number(verif.expira_en)) {
+      await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [emailLower]);
+      return res.status(400).json({ error: 'El código venció. Solicita uno nuevo.' });
+    }
+    if (verif.intentos >= 5) {
+      await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [emailLower]);
+      return res.status(400).json({ error: 'Demasiados intentos fallidos. Solicita un código nuevo.' });
+    }
+    if (hashearCodigo(emailLower, codigo) !== verif.codigo_hash) {
+      await pool.query('UPDATE codigos_verificacion SET intentos = intentos + 1 WHERE email_lower = $1', [emailLower]);
+      return res.status(400).json({ error: 'El código de verificación es incorrecto.' });
+    }
+
+    const uRes = await pool.query(
+      'SELECT * FROM usuarios_registrados WHERE LOWER(email) = $1',
+      [emailLower]
+    );
+    const usuario = uRes.rows[0];
+    if (!usuario) {
+      return res.status(404).json({ error: 'No se encontró la cuenta asociada a ese correo.' });
+    }
+
+    const { salt, hash } = hashearPassword(nuevaPassword);
+    const ahoraIso = new Date().toISOString();
+    const metaReq = extraerMetadatosReq(req);
+
+    await pool.query(
+      'UPDATE usuarios_registrados SET password_hash = $1, password_salt = $2, ultima_conexion = $3, ultima_ip = $4, ultimo_user_agent = $5 WHERE id = $6',
+      [hash, salt, ahoraIso, metaReq.ip, metaReq.userAgent, usuario.id]
+    );
+    await pool.query('DELETE FROM codigos_verificacion WHERE email_lower = $1', [emailLower]);
+
+    const sessionToken = 'sess_' + crypto.randomBytes(24).toString('hex');
+    await pool.query(
+      'INSERT INTO sesiones_cuenta (token, usuario_id, creado_en, ip, user_agent) VALUES ($1, $2, $3, $4, $5)',
+      [sessionToken, usuario.id, ahoraIso, metaReq.ip, metaReq.userAgent]
+    );
+    await registrarAuditoria(req, { userId: usuario.user_id, username: usuario.username }, 'recuperar_password', `cuenta @${usuario.username}`);
+
+    res.json({
+      ok: true,
+      sessionToken,
+      cuenta: {
+        username: usuario.username,
+        userId: usuario.user_id,
+        avatar: usuario.avatar,
+        banner: usuario.banner,
+        bio: usuario.bio,
+        creadoEn: usuario.creado_en,
+        esAdmin: esUsuarioAdmin(usuario),
+        esModerador: Boolean(usuario.es_moderador),
+        sinMarcoAvatar: Boolean(usuario.sin_marco_avatar)
+      }
+    });
+  } catch (err) {
+    console.error('Error al confirmar recuperación de contraseña:', err);
+    res.status(500).json({ error: 'No se pudo actualizar la contraseña.' });
+  }
+});
+
+// Cambiar contraseña estando logueado (con contraseña actual)
+app.post('/api/auth/cambiar-password', limitadorAuth, async (req, res) => {
+  try {
+    const actor = await resolverActor(req);
+    if (!actor || !actor.esCuenta) {
+      return res.status(401).json({ error: 'Debes iniciar sesión para cambiar tu contraseña.' });
+    }
+
+    const passwordActual = String(req.body.passwordActual || '');
+    const nuevaPassword = String(req.body.nuevaPassword || '');
+    const confirmarPassword = String(req.body.confirmarPassword || '');
+
+    if (!passwordActual || !nuevaPassword) {
+      return res.status(400).json({ error: 'Completa tu contraseña actual y la nueva contraseña.' });
+    }
+    if (nuevaPassword.length < 1 || nuevaPassword.length > 30) {
+      return res.status(400).json({ error: 'La nueva contraseña debe tener entre 1 y 30 caracteres.' });
+    }
+    if (nuevaPassword !== confirmarPassword) {
+      return res.status(400).json({ error: 'Las contraseñas nuevas no coinciden.' });
+    }
+
+    const uRes = await pool.query('SELECT * FROM usuarios_registrados WHERE id = $1', [actor.cuentaId]);
+    const usuario = uRes.rows[0];
+    if (!usuario || !verificarPassword(passwordActual, usuario.password_salt, usuario.password_hash)) {
+      return res.status(401).json({ error: 'La contraseña actual es incorrecta.' });
+    }
+
+    const { salt, hash } = hashearPassword(nuevaPassword);
+    await pool.query('UPDATE usuarios_registrados SET password_hash = $1, password_salt = $2 WHERE id = $3', [hash, salt, actor.cuentaId]);
+    await registrarAuditoria(req, actor, 'cambiar_password', `cuenta @${actor.username}`);
+
+    res.json({ ok: true, mensaje: 'Contraseña actualizada correctamente.' });
+  } catch (err) {
+    console.error('Error al cambiar contraseña:', err);
+    res.status(500).json({ error: 'No se pudo cambiar la contraseña.' });
+  }
+});
+
 app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
   try {
-    const username = String(req.body.username || '').trim();
+    const username = limpiarNombreUsuario(req.body.username);
     const email = String(req.body.email || '').trim();
     const codigo = String(req.body.codigo || '').trim();
     const password = String(req.body.password || '');
     const passwordConfirm = String(req.body.passwordConfirm || '');
 
-    if (username.length < 1 || username.length > 18) {
-      return res.status(400).json({ error: 'El usuario debe tener entre 1 y 18 caracteres.' });
+    if (username.length < 1 || username.length > 30) {
+      return res.status(400).json({ error: 'El nombre de usuario debe tener entre 1 y 30 caracteres.' });
     }
     if (!esEmailValido(email)) {
       return res.status(400).json({ error: 'Ingresa un correo electrónico válido.' });
@@ -827,8 +1079,8 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
     if (!/^\d{6}$/.test(codigo)) {
       return res.status(400).json({ error: 'Ingresa el código de verificación de 6 dígitos enviado a tu correo.' });
     }
-    if (password.length < 1 || password.length > 18) {
-      return res.status(400).json({ error: 'La contraseña debe tener entre 1 y 18 caracteres.' });
+    if (password.length < 1 || password.length > 30) {
+      return res.status(400).json({ error: 'La contraseña debe tener entre 1 y 30 caracteres.' });
     }
     if (password !== passwordConfirm) {
       return res.status(400).json({ error: 'Las contraseñas no coinciden.' });
@@ -877,9 +1129,9 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
     const metaReq = extraerMetadatosReq(req);
 
     const ins = await pool.query(
-      `INSERT INTO usuarios_registrados (username, username_lower, email, es_admin, es_moderador, password_hash, password_salt, user_id, creado_en, ultima_conexion, ultima_ip, ultimo_user_agent, total_inicios_sesion)
-       VALUES ($1, $2, $3, $4, FALSE, $5, $6, $7, $8, $8, $9, $10, 1)
-       RETURNING id, username, username_lower, email, es_admin, es_moderador, user_id, avatar, banner, bio, creado_en`,
+      `INSERT INTO usuarios_registrados (username, username_lower, email, es_admin, es_moderador, sin_marco_avatar, password_hash, password_salt, user_id, creado_en, ultima_conexion, ultima_ip, ultimo_user_agent, total_inicios_sesion)
+       VALUES ($1, $2, $3, $4, FALSE, FALSE, $5, $6, $7, $8, $8, $9, $10, 1)
+       RETURNING id, username, username_lower, email, es_admin, es_moderador, sin_marco_avatar, user_id, avatar, banner, bio, creado_en`,
       [username, username.toLowerCase(), email, esAdminNuevo, hash, salt, userId, creadoEn, metaReq.ip, metaReq.userAgent]
     );
     const usuario = ins.rows[0];
@@ -903,7 +1155,8 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
         bio: usuario.bio,
         creadoEn: usuario.creado_en,
         esAdmin: esUsuarioAdmin(usuario),
-        esModerador: Boolean(usuario.es_moderador)
+        esModerador: Boolean(usuario.es_moderador),
+        sinMarcoAvatar: Boolean(usuario.sin_marco_avatar)
       }
     });
   } catch (err) {
@@ -914,16 +1167,17 @@ app.post('/api/auth/registro', limitadorPublicar, async (req, res) => {
 
 app.post('/api/auth/login', limitadorAuth, async (req, res) => {
   try {
-    const username = String(req.body.username || '').trim();
+    const identificador = limpiarNombreUsuario(req.body.username);
     const password = String(req.body.password || '');
 
-    if (!username || !password) {
-      return res.status(400).json({ error: 'Completa usuario y contraseña.' });
+    if (!identificador || !password) {
+      return res.status(400).json({ error: 'Completa usuario/correo y contraseña.' });
     }
 
+    const idLower = identificador.toLowerCase();
     const uRes = await pool.query(
-      'SELECT * FROM usuarios_registrados WHERE username_lower = $1',
-      [username.toLowerCase()]
+      'SELECT * FROM usuarios_registrados WHERE username_lower = $1 OR LOWER(email) = $1',
+      [idLower]
     );
     const usuario = uRes.rows[0];
     if (!usuario || !verificarPassword(password, usuario.password_salt, usuario.password_hash)) {
@@ -956,7 +1210,8 @@ app.post('/api/auth/login', limitadorAuth, async (req, res) => {
         bio: usuario.bio,
         creadoEn: usuario.creado_en,
         esAdmin: esUsuarioAdmin(usuario),
-        esModerador: Boolean(usuario.es_moderador)
+        esModerador: Boolean(usuario.es_moderador),
+        sinMarcoAvatar: Boolean(usuario.sin_marco_avatar)
       }
     });
   } catch (err) {
@@ -977,6 +1232,7 @@ app.post('/api/auth/logout', async (req, res) => {
   }
 });
 
+// Editar perfil: nombre (cualquier carácter), bio, avatar, banner, quitar marco de avatar
 app.post(
   '/api/perfil/editar',
   limitadorPublicar,
@@ -988,7 +1244,27 @@ app.post(
         return res.status(401).json({ error: 'Debes iniciar sesión con una cuenta para editar tu perfil.' });
       }
 
+      const nuevoUsername = req.body.username !== undefined
+        ? limpiarNombreUsuario(req.body.username)
+        : actor.username;
+
+      if (nuevoUsername.length < 1 || nuevoUsername.length > 30) {
+        return res.status(400).json({ error: 'El nombre debe tener entre 1 y 30 caracteres.' });
+      }
+
+      const nuevoLower = nuevoUsername.toLowerCase();
+      if (nuevoLower !== actor.username.toLowerCase()) {
+        const dupRes = await pool.query(
+          'SELECT id FROM usuarios_registrados WHERE username_lower = $1 AND id != $2',
+          [nuevoLower, actor.cuentaId]
+        );
+        if (dupRes.rows.length > 0) {
+          return res.status(409).json({ error: 'Ese nombre de usuario ya está siendo utilizado por otra cuenta.' });
+        }
+      }
+
       const bio = String(req.body.bio !== undefined ? req.body.bio : actor.bio).trim().slice(0, 300);
+      const sinMarcoAvatar = req.body.sinMarcoAvatar === '1';
       let nuevoAvatar = actor.avatar;
       let nuevoBanner = actor.banner;
 
@@ -1007,22 +1283,36 @@ app.post(
         nuevoBanner = checkBn.dataUrl;
       }
 
+      const oldLower = actor.username.toLowerCase();
+
       await pool.query(
-        'UPDATE usuarios_registrados SET avatar = $1, banner = $2, bio = $3 WHERE id = $4',
-        [nuevoAvatar, nuevoBanner, bio, actor.cuentaId]
+        'UPDATE usuarios_registrados SET username = $1, username_lower = $2, avatar = $3, banner = $4, bio = $5, sin_marco_avatar = $6 WHERE id = $7',
+        [nuevoUsername, nuevoLower, nuevoAvatar, nuevoBanner, bio, sinMarcoAvatar, actor.cuentaId]
       );
+
+      // Actualizar en cascada todas las publicaciones, tablones y respuestas del usuario
+      if (nuevoUsername !== actor.username) {
+        await Promise.all([
+          pool.query('UPDATE posts SET nombre = $1, autor_username = $1 WHERE autor_id = $2 OR LOWER(autor_username) = $3', [nuevoUsername, actor.userId, oldLower]),
+          pool.query('UPDATE tableros SET nombre = $1, autor_username = $1 WHERE autor_id = $2 OR LOWER(autor_username) = $3', [nuevoUsername, actor.userId, oldLower]),
+          pool.query('UPDATE respuestas SET nombre = $1, autor_username = $1 WHERE autor_id = $2 OR LOWER(autor_username) = $3', [nuevoUsername, actor.userId, oldLower]),
+          pool.query('UPDATE seguimientos SET seguidor_nombre = $1 WHERE seguidor_id = $2', [nuevoUsername, actor.userId])
+        ]);
+        await registrarAuditoria(req, { userId: actor.userId, username: nuevoUsername }, 'cambiar_nombre', `${actor.username} -> ${nuevoUsername}`);
+      }
 
       res.json({
         ok: true,
         cuenta: {
-          username: actor.username,
+          username: nuevoUsername,
           userId: actor.userId,
           avatar: nuevoAvatar,
           banner: nuevoBanner,
           bio,
           creadoEn: actor.creadoEn,
           esAdmin: actor.esAdmin,
-          esModerador: actor.esModerador
+          esModerador: actor.esModerador,
+          sinMarcoAvatar
         }
       });
     } catch (err) {
@@ -1040,7 +1330,7 @@ app.get('/api/perfiles/:username', async (req, res) => {
     const uname = String(req.params.username || '').trim().toLowerCase();
 
     const uRes = await pool.query(
-      'SELECT username, username_lower, email, es_admin, es_moderador, user_id, avatar, banner, bio, creado_en FROM usuarios_registrados WHERE username_lower = $1',
+      'SELECT username, username_lower, email, es_admin, es_moderador, sin_marco_avatar, user_id, avatar, banner, bio, creado_en FROM usuarios_registrados WHERE username_lower = $1',
       [uname]
     );
     const perfil = uRes.rows[0];
@@ -1048,9 +1338,9 @@ app.get('/api/perfiles/:username', async (req, res) => {
       return res.status(404).json({ error: 'El perfil solicitado no existe.' });
     }
 
-    const [privRes, amigosSet, tabsRes, postsRes, respCountRes] = await Promise.all([
+    const [privRes, rels, tabsRes, postsRes, respCountRes, segStatsRes] = await Promise.all([
       pool.query('SELECT ocultar_mp, cuenta_privada FROM usuarios_privacidad WHERE user_id = $1', [perfil.user_id]),
-      obtenerSetAmigos(miId),
+      obtenerRelacionesSeguimiento(miId),
       pool.query(
         'SELECT no, titulo, descripcion, fecha FROM tableros WHERE LOWER(autor_username) = $1 ORDER BY no DESC',
         [uname]
@@ -1066,19 +1356,34 @@ app.get('/api/perfiles/:username', async (req, res) => {
       pool.query(
         'SELECT COUNT(*)::int AS total FROM respuestas WHERE LOWER(autor_username) = $1',
         [uname]
+      ),
+      pool.query(
+        `SELECT
+          (SELECT COUNT(*)::int FROM seguimientos WHERE seguido_id = $1) AS seguidores,
+          (SELECT COUNT(*)::int FROM seguimientos WHERE seguidor_id = $1) AS siguiendo`,
+        [perfil.user_id]
       )
     ]);
 
     const ocultarMp = privRes.rows[0] ? Boolean(privRes.rows[0].ocultar_mp) : false;
     const cuentaPrivada = privRes.rows[0] ? Boolean(privRes.rows[0].cuenta_privada) : false;
     const esMio = Boolean(miId && perfil.user_id === miId);
-    const esAmigo = amigosSet.has(perfil.user_id);
+    const esAmigo = rels.amigosSet.has(perfil.user_id);
+    const loSigo = rels.siguiendoSet.has(perfil.user_id);
+    const meSigue = rels.seguidoresSet.has(perfil.user_id);
     const puedeVerContenido = esMio || soyAdmin || !cuentaPrivada || esAmigo;
+
+    let estadoRelacion = 'ninguna';
+    if (esAmigo) estadoRelacion = 'amigo';
+    else if (loSigo) estadoRelacion = 'siguiendo';
+    else if (meSigue) estadoRelacion = 'te_sigue';
 
     res.json({
       perfil: {
+        user_id: perfil.user_id,
         username: perfil.username,
         avatar: perfil.avatar,
+        sin_marco_avatar: Boolean(perfil.sin_marco_avatar),
         banner: puedeVerContenido ? perfil.banner : null,
         bio: puedeVerContenido ? perfil.bio : '',
         creadoEn: perfil.creado_en,
@@ -1086,13 +1391,16 @@ app.get('/api/perfiles/:username', async (req, res) => {
         es_moderador: Boolean(perfil.es_moderador),
         es_mio: esMio,
         es_amigo: esAmigo,
+        estado_relacion: estadoRelacion,
         cuenta_privada: cuentaPrivada,
         contenido_oculto: !puedeVerContenido,
-        permite_mp: Boolean(!ocultarMp && !esMio && !esAmigo),
+        puede_seguir: Boolean(!esMio && (!ocultarMp || meSigue || loSigo || esAmigo)),
         stats: {
           tableros: puedeVerContenido ? tabsRes.rows.length : 0,
           posts: puedeVerContenido ? postsRes.rows.length : 0,
-          respuestas: puedeVerContenido ? (respCountRes.rows[0] ? respCountRes.rows[0].total : 0) : 0
+          respuestas: puedeVerContenido ? (respCountRes.rows[0] ? respCountRes.rows[0].total : 0) : 0,
+          seguidores: segStatsRes.rows[0] ? segStatsRes.rows[0].seguidores : 0,
+          siguiendo: segStatsRes.rows[0] ? segStatsRes.rows[0].siguiendo : 0
         }
       },
       tableros: puedeVerContenido ? tabsRes.rows : [],
@@ -1136,16 +1444,16 @@ app.post('/api/usuario/privacidad', async (req, res) => {
   }
 });
 
-// 7. Obtener datos públicos del foro (respetando cuentas privadas solo para amigos)
+// 8. Obtener datos públicos del foro (respetando cuentas privadas solo para amigos mutuos)
 app.get('/api/datos', async (req, res) => {
   try {
     const actor = await resolverActor(req);
     const miId = actor ? actor.userId : null;
     const soyAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
-    const [privRes, amigosSet, usersRes, tabRes, postRes, respRes, entRes] = await Promise.all([
+    const [privRes, rels, usersRes, tabRes, postRes, respRes, entRes] = await Promise.all([
       pool.query('SELECT user_id, ocultar_mp, cuenta_privada FROM usuarios_privacidad'),
-      obtenerSetAmigos(miId),
-      pool.query('SELECT username_lower, avatar FROM usuarios_registrados'),
+      obtenerRelacionesSeguimiento(miId),
+      pool.query('SELECT username_lower, avatar, sin_marco_avatar FROM usuarios_registrados'),
       pool.query('SELECT no, titulo, descripcion, nombre, autor_id, autor_username, thumb, fecha FROM tableros ORDER BY no DESC'),
       pool.query('SELECT no, tablero, tipo, permite_comentarios, titulo, contenido, nombre, autor_id, autor_username, thumb, fecha, bump FROM posts ORDER BY bump DESC'),
       pool.query('SELECT no, post_no, nombre, autor_id, autor_username, contenido, imagen, fecha, padre FROM respuestas ORDER BY no ASC'),
@@ -1163,12 +1471,28 @@ app.get('/api/datos', async (req, res) => {
       if (!privadaMap[autorId]) return true;
       if (soyAdmin) return true;
       if (miId && autorId === miId) return true;
-      return amigosSet.has(autorId);
+      return rels.amigosSet.has(autorId);
+    }
+
+    function infoRelacionCon(autorId) {
+      const esMio = Boolean(miId && autorId === miId);
+      const esAmigo = rels.amigosSet.has(autorId);
+      const loSigo = rels.siguiendoSet.has(autorId);
+      const meSigue = rels.seguidoresSet.has(autorId);
+      let estadoRelacion = 'ninguna';
+      if (esAmigo) estadoRelacion = 'amigo';
+      else if (loSigo) estadoRelacion = 'siguiendo';
+      else if (meSigue) estadoRelacion = 'te_sigue';
+      const puedeSeguir = Boolean(!esMio && (!ocultarMap[autorId] || meSigue || loSigo || esAmigo));
+      return { esMio, esAmigo, estadoRelacion, puedeSeguir };
     }
 
     const avatarMap = {};
     usersRes.rows.forEach((u) => {
-      if (u.avatar) avatarMap[u.username_lower] = u.avatar;
+      avatarMap[u.username_lower] = {
+        avatar: u.avatar || null,
+        sin_marco_avatar: Boolean(u.sin_marco_avatar)
+      };
     });
 
     const postsVisiblesSet = new Set();
@@ -1193,18 +1517,19 @@ app.get('/api/datos', async (req, res) => {
       if (!postsVisiblesSet.has(r.post_no)) return;
       if (!puedeVerDe(r.autor_id)) return;
       if (!mapaRespuestas[r.post_no]) mapaRespuestas[r.post_no] = [];
-      const esMio = Boolean(miId && r.autor_id === miId);
-      const esAmigo = amigosSet.has(r.autor_id);
-      const permiteAmistad = Boolean(!ocultarMap[r.autor_id] && !esMio && !esAmigo);
+      const rel = infoRelacionCon(r.autor_id);
       const uname = r.autor_username || null;
+      const avInfo = uname ? (avatarMap[uname.toLowerCase()] || {}) : {};
       mapaRespuestas[r.post_no].push({
         no: r.no,
         nombre: uname || r.nombre,
         autor_username: uname,
-        autor_avatar: uname ? (avatarMap[uname.toLowerCase()] || null) : null,
-        es_mio: esMio,
-        es_amigo: esAmigo,
-        permite_mp: permiteAmistad,
+        autor_avatar: avInfo.avatar || null,
+        sin_marco_avatar: Boolean(avInfo.sin_marco_avatar),
+        es_mio: rel.esMio,
+        es_amigo: rel.esAmigo,
+        estado_relacion: rel.estadoRelacion,
+        puede_seguir: rel.puedeSeguir,
         contenido: r.contenido,
         imagen: r.imagen,
         fecha: r.fecha,
@@ -1214,18 +1539,20 @@ app.get('/api/datos', async (req, res) => {
 
     const tablerosSeguros = tabRes.rows.map((t) => {
       const uname = t.autor_username || null;
-      const esMio = Boolean(miId && t.autor_id === miId);
-      const esAmigo = amigosSet.has(t.autor_id);
+      const rel = infoRelacionCon(t.autor_id);
+      const avInfo = uname ? (avatarMap[uname.toLowerCase()] || {}) : {};
       return {
         no: t.no,
         titulo: t.titulo,
         descripcion: t.descripcion,
         nombre: uname || t.nombre,
         autor_username: uname,
-        autor_avatar: uname ? (avatarMap[uname.toLowerCase()] || null) : null,
-        es_mio: esMio,
-        es_amigo: esAmigo,
-        permite_mp: Boolean(!ocultarMap[t.autor_id] && !esMio && !esAmigo),
+        autor_avatar: avInfo.avatar || null,
+        sin_marco_avatar: Boolean(avInfo.sin_marco_avatar),
+        es_mio: rel.esMio,
+        es_amigo: rel.esAmigo,
+        estado_relacion: rel.estadoRelacion,
+        puede_seguir: rel.puedeSeguir,
         thumb: t.thumb,
         fecha: t.fecha
       };
@@ -1235,8 +1562,8 @@ app.get('/api/datos', async (req, res) => {
       .filter((p) => postsVisiblesSet.has(p.no))
       .map((p) => {
         const uname = p.autor_username || null;
-        const esMio = Boolean(miId && p.autor_id === miId);
-        const esAmigo = amigosSet.has(p.autor_id);
+        const rel = infoRelacionCon(p.autor_id);
+        const avInfo = uname ? (avatarMap[uname.toLowerCase()] || {}) : {};
         return {
           no: p.no,
           tablero: p.tablero,
@@ -1246,10 +1573,12 @@ app.get('/api/datos', async (req, res) => {
           contenido: p.contenido,
           nombre: uname || p.nombre,
           autor_username: uname,
-          autor_avatar: uname ? (avatarMap[uname.toLowerCase()] || null) : null,
-          es_mio: esMio,
-          es_amigo: esAmigo,
-          permite_mp: Boolean(!ocultarMap[p.autor_id] && !esMio && !esAmigo),
+          autor_avatar: avInfo.avatar || null,
+          sin_marco_avatar: Boolean(avInfo.sin_marco_avatar),
+          es_mio: rel.esMio,
+          es_amigo: rel.esAmigo,
+          estado_relacion: rel.estadoRelacion,
+          puede_seguir: rel.puedeSeguir,
           thumb: p.thumb,
           fecha: p.fecha,
           bump: p.bump,
@@ -1265,12 +1594,24 @@ app.get('/api/datos', async (req, res) => {
   }
 });
 
-// Crear tablero (solo administradores y moderadores)
+// Crear tablón (cualquier usuario con cuenta registrada y verificada por mail, máximo 3 por día)
 app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (req, res) => {
   try {
     const actor = await resolverActor(req);
-    if (!esStaff(actor)) {
-      return res.status(403).json({ error: 'Solo los administradores y moderadores pueden crear tableros.' });
+    if (!actor || !actor.esCuenta) {
+      return res.status(403).json({ error: 'Debes iniciar sesión con una cuenta verificada para crear tablones.' });
+    }
+
+    // Límite de 3 tablones cada 24 horas para usuarios registrados (administradores sin límite)
+    if (!actor.esAdmin) {
+      const hace24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      const conteoRes = await pool.query(
+        'SELECT COUNT(*)::int AS total FROM tableros WHERE autor_id = $1 AND fecha >= $2',
+        [actor.userId, hace24h]
+      );
+      if (conteoRes.rows[0].total >= 3) {
+        return res.status(429).json({ error: 'Alcanzaste el límite de 3 tablones creados por día. Intenta nuevamente mañana.' });
+      }
     }
 
     const titulo = (req.body.titulo || '').trim().replace(/\s+/g, ' ').slice(0, 60);
@@ -1278,12 +1619,12 @@ app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (
     const nombre = actor.username;
 
     if (!titulo || !descripcion) {
-      return res.status(400).json({ error: 'El nombre y la descripción del tablero son obligatorios.' });
+      return res.status(400).json({ error: 'El nombre y la descripción del tablón son obligatorios.' });
     }
 
     const duplicado = await pool.query('SELECT no FROM tableros WHERE LOWER(titulo) = LOWER($1)', [titulo]);
     if (duplicado.rows.length > 0) {
-      return res.status(409).json({ error: 'Ya existe un tablero con ese nombre.' });
+      return res.status(409).json({ error: 'Ya existe un tablón con ese nombre.' });
     }
 
     const imgCheck = archivoADataUrlSegura(req.file);
@@ -1296,7 +1637,7 @@ app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (
       'INSERT INTO tableros (no, titulo, descripcion, nombre, autor_id, autor_token, autor_username, thumb, fecha) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
       [no, titulo, descripcion, nombre, actor.userId, actor.authToken, actor.username, imgCheck.dataUrl, fecha]
     );
-    await registrarAuditoria(req, actor, 'crear_tablero', `tablero #${no}: ${titulo}`);
+    await registrarAuditoria(req, actor, 'crear_tablon', `tablón #${no}: ${titulo}`);
 
     res.status(201).json({
       no,
@@ -1305,39 +1646,41 @@ app.post('/api/tableros', limitadorPublicar, upload.single('thumbnail'), async (
       nombre,
       autor_username: actor.username,
       autor_avatar: actor.avatar,
+      sin_marco_avatar: actor.sinMarcoAvatar,
       es_mio: true,
       es_amigo: false,
-      permite_mp: false,
+      estado_relacion: 'ninguna',
+      puede_seguir: false,
       thumb: imgCheck.dataUrl,
       fecha
     });
   } catch (err) {
-    console.error('Error al crear tablero:', err);
-    res.status(500).json({ error: 'No se pudo crear el tablero.' });
+    console.error('Error al crear tablón:', err);
+    res.status(500).json({ error: 'No se pudo crear el tablón.' });
   }
 });
 
-// Borrar tablero (autor, moderador o administrador)
+// Borrar tablón (autor, moderador o administrador)
 app.delete('/api/tableros/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
-    if (!no) return res.status(400).json({ error: 'Número de tablero inválido.' });
+    if (!no) return res.status(400).json({ error: 'Número de tablón inválido.' });
 
     const actor = await resolverActor(req);
     const tabRes = await pool.query('SELECT autor_token, autor_id FROM tableros WHERE no = $1', [no]);
     const tab = tabRes.rows[0];
-    if (!tab) return res.status(404).json({ error: 'El tablero no existe.' });
+    if (!tab) return res.status(404).json({ error: 'El tablón no existe.' });
 
     const esAutor = actor && (tab.autor_token === actor.authToken || tab.autor_id === actor.userId);
     if (!esAutor && !esStaff(actor)) {
-      return res.status(403).json({ error: 'No tienes permiso para borrar este tablero.' });
+      return res.status(403).json({ error: 'No tienes permiso para borrar este tablón.' });
     }
 
     await pool.query('DELETE FROM tableros WHERE no = $1', [no]);
     res.json({ ok: true });
   } catch (err) {
-    console.error('Error al borrar tablero:', err);
-    res.status(500).json({ error: 'Error al borrar el tablero.' });
+    console.error('Error al borrar tablón:', err);
+    res.status(500).json({ error: 'Error al borrar el tablón.' });
   }
 });
 
@@ -1364,7 +1707,7 @@ app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req
 
     if (tablero) {
       const tabExiste = await pool.query('SELECT no FROM tableros WHERE no = $1', [tablero]);
-      if (tabExiste.rows.length === 0) return res.status(404).json({ error: 'El tablero indicado no existe.' });
+      if (tabExiste.rows.length === 0) return res.status(404).json({ error: 'El tablón indicado no existe.' });
     }
 
     const imgCheck = archivoADataUrlSegura(req.file);
@@ -1389,9 +1732,11 @@ app.post('/api/posts', limitadorPublicar, upload.single('thumbnail'), async (req
       nombre,
       autor_username: actor.username,
       autor_avatar: actor.avatar,
+      sin_marco_avatar: actor.sinMarcoAvatar,
       es_mio: true,
       es_amigo: false,
-      permite_mp: false,
+      estado_relacion: 'ninguna',
+      puede_seguir: false,
       thumb: imgCheck.dataUrl,
       fecha,
       bump: fecha,
@@ -1456,7 +1801,6 @@ app.post('/api/bitacoras/:no/entregas', limitadorPublicar, upload.single('imagen
   }
 });
 
-// Borrar entrega de blog (autor, moderador o administrador)
 app.delete('/api/bitacoras/entregas/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -1486,7 +1830,6 @@ app.delete('/api/bitacoras/entregas/:no', async (req, res) => {
   }
 });
 
-// Activar o desactivar comentarios en un blog (solo autor, moderador o admin)
 app.post('/api/bitacoras/:no/comentarios', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -1513,7 +1856,6 @@ app.post('/api/bitacoras/:no/comentarios', async (req, res) => {
   }
 });
 
-// Borrar publicación (autor, moderador o administrador)
 app.delete('/api/posts/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -1537,7 +1879,6 @@ app.delete('/api/posts/:no', async (req, res) => {
   }
 });
 
-// Responder a un hilo
 app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen'), async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -1589,9 +1930,11 @@ app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen')
       nombre,
       autor_username: actor.username,
       autor_avatar: actor.avatar,
+      sin_marco_avatar: actor.sinMarcoAvatar,
       es_mio: true,
       es_amigo: false,
-      permite_mp: false,
+      estado_relacion: 'ninguna',
+      puede_seguir: false,
       contenido,
       imagen: imgCheck.dataUrl,
       fecha,
@@ -1603,7 +1946,6 @@ app.post('/api/posts/:no/respuestas', limitadorPublicar, upload.single('imagen')
   }
 });
 
-// Borrar respuesta (autor, moderador o administrador)
 app.delete('/api/respuestas/:no', async (req, res) => {
   try {
     const no = parseInt(req.params.no, 10);
@@ -1627,36 +1969,30 @@ app.delete('/api/respuestas/:no', async (req, res) => {
   }
 });
 
-// 8. Sistema de Solicitudes de Amistad y Chats
+// 9. Sistema de Seguimientos (Seguir / Seguir de vuelta -> Amigos) y Chats
 app.get('/api/mp/bandeja', async (req, res) => {
   try {
     const actor = await resolverActor(req);
     if (!actor) return res.status(401).json({ error: 'Token inválido.' });
     const miId = actor.userId;
 
-    const [privRes, pendRes, acepRes, usersRes] = await Promise.all([
+    const [privRes, segRowsRes, usersRes, ultimosMsgsRes] = await Promise.all([
       pool.query('SELECT ocultar_mp, cuenta_privada FROM usuarios_privacidad WHERE user_id = $1', [miId]),
       pool.query(
-        `SELECT id, de_id, de_nombre, fecha FROM solicitudes
-         WHERE para_id = $1 AND estado = 'pendiente' ORDER BY id DESC`,
+        `SELECT seguidor_id, seguidor_nombre, seguido_id, fecha
+         FROM seguimientos
+         WHERE seguidor_id = $1 OR seguido_id = $1
+         ORDER BY id DESC`,
         [miId]
       ),
+      pool.query('SELECT user_id, username, avatar, sin_marco_avatar, bio FROM usuarios_registrados'),
       pool.query(
-        `SELECT s.id, s.de_id, s.de_nombre, s.para_id,
-                (SELECT MAX(m.id) FROM mensajes_privados m
-                 WHERE (m.de_id = s.de_id AND m.para_id = s.para_id)
-                    OR (m.de_id = s.para_id AND m.para_id = s.de_id)) AS ultimo_msg_id
-         FROM solicitudes s
-         WHERE (s.de_id = $1 OR s.para_id = $1) AND s.estado = 'aceptada'
-         ORDER BY COALESCE(
-           (SELECT MAX(m.id) FROM mensajes_privados m
-            WHERE (m.de_id = s.de_id AND m.para_id = s.para_id)
-               OR (m.de_id = s.para_id AND m.para_id = s.de_id)),
-           s.id
-         ) DESC`,
+        `SELECT CASE WHEN de_id = $1 THEN para_id ELSE de_id END AS otro_id, MAX(id) AS ultimo_msg_id
+         FROM mensajes_privados
+         WHERE de_id = $1 OR para_id = $1
+         GROUP BY otro_id`,
         [miId]
-      ),
-      pool.query('SELECT user_id, username, avatar FROM usuarios_registrados')
+      )
     ]);
 
     const userById = {};
@@ -1664,23 +2000,63 @@ app.get('/api/mp/bandeja', async (req, res) => {
       userById[u.user_id] = u;
     });
 
-    const ocultarSolicitudes = privRes.rows[0] ? Boolean(privRes.rows[0].ocultar_mp) : false;
-    const cuentaPrivada = privRes.rows[0] ? Boolean(privRes.rows[0].cuenta_privada) : false;
+    const ultimoMsgMap = {};
+    ultimosMsgsRes.rows.forEach((m) => {
+      ultimoMsgMap[m.otro_id] = m.ultimo_msg_id || 0;
+    });
 
-    const contactos = acepRes.rows.map((s) => {
-      const otroId = s.de_id === miId ? s.para_id : s.de_id;
+    const siguiendoMap = new Map();
+    const seguidoresMap = new Map();
+
+    segRowsRes.rows.forEach((r) => {
+      if (r.seguidor_id === miId) siguiendoMap.set(r.seguido_id, r);
+      if (r.seguido_id === miId) seguidoresMap.set(r.seguidor_id, r);
+    });
+
+    const amigos = [];
+    const seguidoresSolo = []; // Me siguen pero yo aún no los sigo de vuelta
+    const siguiendoSolo = [];  // Yo los sigo pero aún no me siguen de vuelta
+
+    siguiendoMap.forEach((reg, otroId) => {
       const uOtro = userById[otroId];
-      const etiqueta = uOtro
-        ? `@${uOtro.username}`
-        : (s.de_id === miId ? `amigo #${s.id}` : `${s.de_nombre} · #${s.id}`);
-      return {
+      const etiqueta = uOtro ? `@${uOtro.username}` : `usuario #${otroId}`;
+      const infoBase = {
         otro_id: otroId,
         username: uOtro ? uOtro.username : null,
         avatar: uOtro ? uOtro.avatar : null,
+        sin_marco_avatar: uOtro ? Boolean(uOtro.sin_marco_avatar) : false,
+        bio: uOtro ? uOtro.bio : '',
         etiqueta,
-        ultimo_msg_id: s.ultimo_msg_id || 0
+        fecha: reg.fecha,
+        ultimo_msg_id: ultimoMsgMap[otroId] || 0
       };
+      if (seguidoresMap.has(otroId)) {
+        amigos.push(infoBase);
+      } else {
+        siguiendoSolo.push(infoBase);
+      }
     });
+
+    seguidoresMap.forEach((reg, otroId) => {
+      if (!siguiendoMap.has(otroId)) {
+        const uOtro = userById[otroId];
+        const etiqueta = uOtro ? `@${uOtro.username}` : `${reg.seguidor_nombre} (#${otroId})`;
+        seguidoresSolo.push({
+          otro_id: otroId,
+          username: uOtro ? uOtro.username : null,
+          avatar: uOtro ? uOtro.avatar : null,
+          sin_marco_avatar: uOtro ? Boolean(uOtro.sin_marco_avatar) : false,
+          bio: uOtro ? uOtro.bio : '',
+          etiqueta,
+          fecha: reg.fecha
+        });
+      }
+    });
+
+    amigos.sort((a, b) => (b.ultimo_msg_id - a.ultimo_msg_id));
+
+    const ocultarSolicitudes = privRes.rows[0] ? Boolean(privRes.rows[0].ocultar_mp) : false;
+    const cuentaPrivada = privRes.rows[0] ? Boolean(privRes.rows[0].cuenta_privada) : false;
 
     res.json({
       miId,
@@ -1695,19 +2071,25 @@ app.get('/api/mp/bandeja', async (req, res) => {
             bio: actor.bio,
             creadoEn: actor.creadoEn,
             esAdmin: actor.esAdmin,
-            esModerador: actor.esModerador
+            esModerador: actor.esModerador,
+            sinMarcoAvatar: actor.sinMarcoAvatar
           }
         : null,
-      pendientes: pendRes.rows,
-      contactos
+      amigos,
+      seguidoresSolo,
+      siguiendoSolo,
+      // Compatibilidad con estructura anterior
+      pendientes: seguidoresSolo,
+      contactos: amigos
     });
   } catch (err) {
-    console.error('Error al cargar bandeja de amigos/chats:', err);
+    console.error('Error al cargar bandeja de amigos y chats:', err);
     res.status(500).json({ error: 'Error al cargar amigos y chats.' });
   }
 });
 
-app.post('/api/mp/solicitar', limitadorPublicar, async (req, res) => {
+// Seguir a un usuario (si ya te sigue, ambos pasan a ser amigos mutuos)
+app.post('/api/seguimientos/seguir', limitadorPublicar, async (req, res) => {
   try {
     const actor = await resolverActor(req);
     if (!actor) return res.status(401).json({ error: 'Token inválido.' });
@@ -1716,13 +2098,16 @@ app.post('/api/mp/solicitar', limitadorPublicar, async (req, res) => {
     const tipo = req.body.tipo;
     const no = parseInt(req.body.no, 10);
     const usernameDestino = String(req.body.username || '').trim().toLowerCase().replace(/^@+/, '');
+    const userIdDestino = String(req.body.userId || '').trim().toLowerCase().replace(/^#/, '');
     const miNombre = actor.esCuenta
       ? `@${actor.username}`
       : ((req.body.miNombre || '').trim().slice(0, 30) || 'anónimo');
 
     let paraId = null;
 
-    if (tipo === 'perfil' && usernameDestino) {
+    if (userIdDestino && /^[a-f0-9]{5}$/.test(userIdDestino)) {
+      paraId = userIdDestino;
+    } else if (tipo === 'perfil' && usernameDestino) {
       const uRes = await pool.query(
         'SELECT user_id FROM usuarios_registrados WHERE username_lower = $1',
         [usernameDestino]
@@ -1731,7 +2116,7 @@ app.post('/api/mp/solicitar', limitadorPublicar, async (req, res) => {
       paraId = uRes.rows[0].user_id;
     } else {
       if (!no || !['post', 'respuesta', 'tablero'].includes(tipo)) {
-        return res.status(400).json({ error: 'Publicación de destino no válida.' });
+        return res.status(400).json({ error: 'Usuario de destino no válido.' });
       }
       const tabla = tipo === 'post' ? 'posts' : tipo === 'respuesta' ? 'respuestas' : 'tableros';
       const itemRes = await pool.query(`SELECT autor_id FROM ${tabla} WHERE no = $1`, [no]);
@@ -1742,72 +2127,65 @@ app.post('/api/mp/solicitar', limitadorPublicar, async (req, res) => {
     }
 
     if (!paraId || paraId === miId) {
-      return res.status(400).json({ error: 'No puedes enviarte una solicitud de amistad a ti mismo.' });
+      return res.status(400).json({ error: 'No puedes seguirte a ti mismo.' });
     }
 
-    const privRes = await pool.query('SELECT ocultar_mp FROM usuarios_privacidad WHERE user_id = $1', [paraId]);
-    if (privRes.rows[0] && privRes.rows[0].ocultar_mp) {
-      return res.status(403).json({ error: 'Este usuario tiene las solicitudes de amistad desactivadas.' });
-    }
-
-    const exRes = await pool.query(
-      `SELECT * FROM solicitudes
-       WHERE (de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)`,
+    // Verificar si ya lo sigo
+    const yaSigoRes = await pool.query(
+      'SELECT id FROM seguimientos WHERE seguidor_id = $1 AND seguido_id = $2',
       [miId, paraId]
     );
-    const existente = exRes.rows[0];
+    if (yaSigoRes.rows.length > 0) {
+      const esMutuo = await sonAmigosMutuos(miId, paraId);
+      return res.json({
+        ok: true,
+        esAmigo: esMutuo,
+        mensaje: esMutuo ? 'Ya son amigos.' : 'Ya estás siguiendo a este usuario.'
+      });
+    }
 
-    if (existente) {
-      if (existente.estado === 'aceptada') {
-        return res.status(400).json({ error: 'Ya son amigos.' });
+    // Verificar si el otro usuario bloqueó nuevos seguidores (salvo que él ya me siga a mí)
+    const meSigueRes = await pool.query(
+      'SELECT id FROM seguimientos WHERE seguidor_id = $1 AND seguido_id = $2',
+      [paraId, miId]
+    );
+    const meSigue = meSigueRes.rows.length > 0;
+
+    if (!meSigue) {
+      const privRes = await pool.query('SELECT ocultar_mp FROM usuarios_privacidad WHERE user_id = $1', [paraId]);
+      if (privRes.rows[0] && privRes.rows[0].ocultar_mp) {
+        return res.status(403).json({ error: 'Este usuario no admite nuevos seguidores.' });
       }
-      if (existente.de_id === paraId && existente.estado === 'pendiente') {
-        await pool.query(`UPDATE solicitudes SET estado = 'aceptada' WHERE id = $1`, [existente.id]);
-        return res.json({ ok: true, mensaje: '¡Solicitud de amistad mutua aceptada! Ya pueden chatear.' });
-      }
-      return res.status(400).json({ error: 'Ya enviaste una solicitud de amistad a este usuario.' });
     }
 
     const fecha = new Date().toISOString();
     await pool.query(
-      `INSERT INTO solicitudes (de_id, de_nombre, para_id, estado, fecha) VALUES ($1, $2, $3, 'pendiente', $4)`,
+      `INSERT INTO seguimientos (seguidor_id, seguidor_nombre, seguido_id, fecha)
+       VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
       [miId, miNombre, paraId, fecha]
     );
 
-    res.status(201).json({ ok: true, mensaje: 'Solicitud de amistad enviada.' });
-  } catch (err) {
-    console.error('Error al solicitar amistad:', err);
-    res.status(500).json({ error: 'No se pudo enviar la solicitud de amistad.' });
-  }
-});
-
-app.post('/api/mp/solicitudes/:id/responder', async (req, res) => {
-  try {
-    const actor = await resolverActor(req);
-    if (!actor) return res.status(401).json({ error: 'Token inválido.' });
-    const miId = actor.userId;
-
-    const id = parseInt(req.params.id, 10);
-    if (!id) return res.status(400).json({ error: 'Solicitud inválida.' });
-
-    const accion = req.body.accion;
-    const solRes = await pool.query('SELECT id FROM solicitudes WHERE id = $1 AND para_id = $2', [id, miId]);
-    if (solRes.rows.length === 0) return res.status(404).json({ error: 'Solicitud no encontrada.' });
-
-    if (accion === 'aceptar') {
-      await pool.query(`UPDATE solicitudes SET estado = 'aceptada' WHERE id = $1`, [id]);
-    } else {
-      await pool.query('DELETE FROM solicitudes WHERE id = $1', [id]);
+    if (meSigue) {
+      return res.status(201).json({
+        ok: true,
+        esAmigo: true,
+        mensaje: '¡Seguimiento mutuo! Ahora son amigos y pueden chatear.'
+      });
     }
 
-    res.json({ ok: true });
+    res.status(201).json({
+      ok: true,
+      esAmigo: false,
+      mensaje: 'Ahora sigues a este usuario. Cuando te siga de vuelta serán amigos.'
+    });
   } catch (err) {
-    console.error('Error al responder solicitud:', err);
-    res.status(500).json({ error: 'Error al responder la solicitud.' });
+    console.error('Error al seguir usuario:', err);
+    res.status(500).json({ error: 'No se pudo seguir al usuario.' });
   }
 });
 
-app.delete('/api/mp/contacto/:otroId', async (req, res) => {
+// Dejar de seguir a un usuario (rompe el seguimiento y la amistad mutua si existía)
+app.delete('/api/seguimientos/:otroId', async (req, res) => {
   try {
     const actor = await resolverActor(req);
     if (!actor) return res.status(401).json({ error: 'Token inválido.' });
@@ -1815,26 +2193,22 @@ app.delete('/api/mp/contacto/:otroId', async (req, res) => {
 
     const otroId = (req.params.otroId || '').trim().toLowerCase().replace('#', '');
     if (!/^[a-f0-9]{5}$/.test(otroId)) {
-      return res.status(400).json({ error: 'Amigo no válido.' });
+      return res.status(400).json({ error: 'Usuario no válido.' });
     }
 
     await pool.query(
-      `DELETE FROM solicitudes
-       WHERE (de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)`,
+      'DELETE FROM seguimientos WHERE seguidor_id = $1 AND seguido_id = $2',
       [miId, otroId]
     );
-    await pool.query(
-      `DELETE FROM mensajes_privados
-       WHERE (de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)`,
-      [miId, otroId]
-    );
-    res.json({ ok: true });
+
+    res.json({ ok: true, mensaje: 'Dejaste de seguir a este usuario.' });
   } catch (err) {
-    console.error('Error al eliminar amigo:', err);
-    res.status(500).json({ error: 'No se pudo eliminar el amigo.' });
+    console.error('Error al dejar de seguir:', err);
+    res.status(500).json({ error: 'No se pudo dejar de seguir al usuario.' });
   }
 });
 
+// Rutas de chat privado (solo entre amigos con seguimiento mutuo)
 app.get('/api/mp/chat/:otroId', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -1848,12 +2222,8 @@ app.get('/api/mp/chat/:otroId', async (req, res) => {
 
     const afterId = parseInt(req.query.after, 10) || 0;
 
-    const conRes = await pool.query(
-      `SELECT id FROM solicitudes
-       WHERE ((de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)) AND estado = 'aceptada'`,
-      [miId, otroId]
-    );
-    if (conRes.rows.length === 0) return res.status(403).json({ error: 'Este chat ya no está activo.' });
+    const esMutuo = await sonAmigosMutuos(miId, otroId);
+    if (!esMutuo) return res.status(403).json({ error: 'Deben seguirse mutuamente para chatear.' });
 
     let msgRes;
     if (afterId > 0) {
@@ -1909,12 +2279,8 @@ app.post('/api/mp/chat/:otroId', limitadorMP, upload.single('imagen'), async (re
       return res.status(400).json({ error: 'Escribe un mensaje o adjunta una imagen.' });
     }
 
-    const conRes = await pool.query(
-      `SELECT id FROM solicitudes
-       WHERE ((de_id = $1 AND para_id = $2) OR (de_id = $2 AND para_id = $1)) AND estado = 'aceptada'`,
-      [miId, otroId]
-    );
-    if (conRes.rows.length === 0) return res.status(403).json({ error: 'Primero deben aceptar la solicitud de amistad.' });
+    const esMutuo = await sonAmigosMutuos(miId, otroId);
+    if (!esMutuo) return res.status(403).json({ error: 'Solo puedes enviar mensajes a amigos (seguimiento mutuo).' });
 
     const fecha = new Date().toISOString();
     const insRes = await pool.query(
@@ -1937,7 +2303,7 @@ app.post('/api/mp/chat/:otroId', limitadorMP, upload.single('imagen'), async (re
 
 app.use((err, _req, res, _next) => {
   if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
-    return res.status(400).json({ error: 'La imagen supera el límite máximo de 2 MB.' });
+    return res.status(400).json({ error: 'La imagen supera el límite máximo de 5 MB.' });
   }
   if (err) {
     return res.status(400).json({ error: err.message || 'Error en la solicitud.' });
@@ -1947,7 +2313,7 @@ app.use((err, _req, res, _next) => {
 inicializarBD()
   .then(() => {
     app.listen(PORT, () => {
-      console.log(`Servidor de Daithona v2.6 corriendo en http://localhost:${PORT}`);
+      console.log(`Servidor de Daithona v3.0 corriendo en http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
