@@ -1,11 +1,9 @@
 /* =====================================================
-   DAITHONA - app.js (v3.4 Completo)
-   - Buscador desplegable: al abrirlo muestra posteos / tablón / usuario
-     y solo busca al confirmar (sin cambiar de vista al elegir tipo)
-   - Sin cuadro de navegación; accesos directos (amigos, chats y
-     base de datos solo para admin) debajo de "tu sesión" a la derecha
-   - Sin corchetes [] en toda la interfaz
-   - Perfiles limpios y concisos (solo seguidores, seguidos y posteos)
+   DAITHONA - app.js (v3.5 Completo)
+   - Buscador desplegable corregido (posteos / tablón / usuario)
+   - Sin enlace redundante "chats": todo se gestiona desde "amigos",
+     abriendo el chat directamente al tocar "chatear" en un amigo
+   - Foto de perfil sin marco respeta el cuadrado normal
    ===================================================== */
 (function () {
   'use strict';
@@ -238,6 +236,15 @@
       estado.siguiendoSolo = json.siguiendoSolo || [];
       estado.contactos = estado.amigos;
 
+      var maxId = 0;
+      estado.contactos.forEach(function (c) {
+        if (c.ultimo_msg_id > maxId) maxId = c.ultimo_msg_id;
+      });
+      if (maxId > estado.ultimoMsgGlobalVisto) {
+        estado.ultimoMsgGlobalVisto = maxId;
+        localStorage.setItem('daithona_last_mp_seen', String(maxId));
+      }
+
       if (!estado.cuenta && sessionToken) {
         sessionToken = '';
         localStorage.removeItem('daithona_session_token');
@@ -261,9 +268,7 @@
       }
       actualizarCamposNombreCuenta();
       renderPanelUsuario(ruta());
-      if (ruta().vista === 'chats') {
-        renderPanelMP();
-      } else if (ruta().vista === 'amigos') {
+      if (ruta().vista === 'amigos') {
         renderVistaAmigos();
       }
       if ($('nav-amigos')) {
@@ -286,10 +291,7 @@
   /* ---------- Enrutamiento por Hash ---------- */
   function ruta() {
     var h = location.hash.replace('#', ''), m;
-    if (h === 'chats') {
-      return { vista: 'chats', tablero: null };
-    }
-    if (h === 'amigos') {
+    if (h === 'amigos' || h === 'chats') {
       return { vista: 'amigos', tablero: null };
     }
     if (h === 'acceso') {
@@ -323,7 +325,7 @@
   function volverAlListado() {
     var r = ruta();
     if (r.vista === 'hilo') ir(r.tablero ? 'tablon-' + r.tablero : '');
-    else if (r.vista === 'chats' || r.vista === 'amigos' || r.vista === 'perfil' || r.vista === 'acceso' || r.vista === 'admin-db') ir('');
+    else if (r.vista === 'amigos' || r.vista === 'perfil' || r.vista === 'acceso' || r.vista === 'admin-db') ir('');
     else render();
   }
 
@@ -337,6 +339,17 @@
     if ($('q')) $('q').value = '';
     if ($('btn-limpiar-q')) $('btn-limpiar-q').hidden = true;
     actualizarTabsBusqueda();
+  }
+
+  /* ---------- Abrir Chat con un Amigo desde cualquier lugar ---------- */
+  function abrirChatConAmigo(otroId, etiqueta) {
+    ir('amigos');
+    setTimeout(function () {
+      abrirChatMP(otroId, etiqueta);
+      if ($('mp-chat-box')) {
+        $('mp-chat-box').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }, 30);
   }
 
   /* ---------- Acciones de Borrado y Seguimiento ---------- */
@@ -465,7 +478,7 @@
   function crearBotonSeguirEnItem(item, tipoItem, noItem) {
     if (item.es_mio) return null;
     if (item.estado_relacion === 'amigo') {
-      return el('a', { href: '#chats', clase: 'btn-conectar', texto: 'amigos' });
+      return el('a', { href: '#amigos', clase: 'btn-conectar', texto: 'amigos' });
     }
     if (item.estado_relacion === 'siguiendo') {
       return el('span', { clase: 'post-meta', texto: 'siguiendo' });
@@ -531,17 +544,13 @@
       limpiarFiltros();
       ambitoPrevio = r.tablero;
     }
-    var enChats = r.vista === 'chats';
     var enAmigos = r.vista === 'amigos';
     var enPerfil = r.vista === 'perfil';
     var enAcceso = r.vista === 'acceso';
     var enAdminDb = r.vista === 'admin-db';
     var enHilo = r.vista === 'hilo';
-    var enListado = !enChats && !enAmigos && !enPerfil && !enAcceso && !enAdminDb && !enHilo;
+    var enListado = !enAmigos && !enPerfil && !enAcceso && !enAdminDb && !enHilo;
 
-    if ($('nav-chats')) {
-      $('nav-chats').className = enChats ? 'activo' : '';
-    }
     if ($('nav-amigos')) {
       var nuevosSeg = estado.seguidoresSolo.length;
       $('nav-amigos').textContent = nuevosSeg > 0 ? 'amigos (' + nuevosSeg + ')' : 'amigos';
@@ -562,7 +571,6 @@
     renderPanelUsuario(r);
     actualizarCamposNombreCuenta();
 
-    $('vista-chats').hidden = !enChats;
     $('vista-amigos').hidden = !enAmigos;
     $('vista-perfil').hidden = !enPerfil;
     $('vista-acceso').hidden = !enAcceso;
@@ -571,11 +579,7 @@
     $('crear').hidden = !enListado;
     $('feed').hidden = !enListado;
 
-    if (enChats) {
-      $('filtro').hidden = true;
-      $('paginacion').hidden = true;
-      renderPanelMP();
-    } else if (enAmigos) {
+    if (enAmigos) {
       $('filtro').hidden = true;
       $('paginacion').hidden = true;
       renderVistaAmigos();
@@ -764,7 +768,11 @@
 
     var accionEl;
     if (u.estado_relacion === 'amigo') {
-      var btnChat = el('a', { href: '#chats', clase: 'btn-conectar', texto: 'chatear' });
+      var btnChat = el('a', { href: '#', clase: 'btn-conectar', texto: 'chatear' });
+      btnChat.addEventListener('click', function (e) {
+        e.preventDefault();
+        abrirChatConAmigo(u.user_id, '@' + u.username);
+      });
       var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: 'dejar de seguir' });
       btnUnf.addEventListener('click', function (e) {
         e.preventDefault();
@@ -802,7 +810,7 @@
     ]);
   }
 
-  /* ---------- Vista de Amigos y Seguimientos (#amigos) ---------- */
+  /* ---------- Vista de Amigos, Seguimientos y Chat Integrado (#amigos) ---------- */
   function renderVistaAmigos() {
     var amigosDiv = $('lista-mis-amigos');
     var segVueltaBox = $('caja-seguidores-pendientes');
@@ -819,6 +827,7 @@
       }));
     } else {
       estado.amigos.forEach(function (a) {
+        var esChatAbierto = estado.chatActivo === a.otro_id;
         var av = a.avatar
           ? el('img', {
               src: a.avatar,
@@ -836,13 +845,17 @@
           a.bio ? el('p', { clase: 'usuario-card-bio', texto: a.bio }) : null
         ]);
 
-        var btnChat = el('a', { href: '#', clase: 'btn-conectar', texto: 'chatear' });
+        var btnChat = el('a', {
+          href: '#',
+          clase: 'btn-conectar',
+          texto: esChatAbierto ? 'chateando' : 'chatear'
+        });
         btnChat.addEventListener('click', function (e) {
           e.preventDefault();
-          ir('chats');
-          setTimeout(function () {
-            abrirChatMP(a.otro_id, a.etiqueta);
-          }, 40);
+          abrirChatMP(a.otro_id, a.etiqueta);
+          if ($('mp-chat-box')) {
+            $('mp-chat-box').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          }
         });
 
         var btnUnf = el('a', { href: '#', clase: 'btn-borrar', texto: 'dejar de seguir' });
@@ -851,7 +864,7 @@
           dejarDeSeguirUsuario(a.otro_id);
         });
 
-        amigosDiv.appendChild(el('div', { clase: 'usuario-card-item' }, [
+        amigosDiv.appendChild(el('div', { clase: 'usuario-card-item' + (esChatAbierto ? ' activo' : '') }, [
           el('div', { clase: 'usuario-card-izq' }, [av, info]),
           el('div', { clase: 'post-pie-acciones' }, [btnChat, btnUnf])
         ]));
@@ -927,7 +940,7 @@
     }
   }
 
-  /* ---------- Perfil Público y Edición de Perfil (Limpio y sin redundancias) ---------- */
+  /* ---------- Perfil Público y Edición de Perfil ---------- */
   async function cargarPerfilPublico(username) {
     estado.perfilCargando = true;
     estado.perfilData = null;
@@ -997,7 +1010,6 @@
 
     $('perfil-username').textContent = '@' + p.username;
 
-    // Solo mostrar insignia si es admin, moderador o cuenta privada (sin redundancia)
     if (p.es_admin) {
       badgeEl.textContent = p.cuenta_privada ? 'administrador · privada' : 'administrador';
       badgeEl.hidden = false;
@@ -1053,7 +1065,6 @@
       avatarFb.textContent = p.username.slice(0, 1).toUpperCase();
     }
 
-    // Solo seguidores, seguidos y posteos (sin redundancias)
     statsEl.innerHTML = '';
     var textoStats = (p.stats.seguidores || 0) + ' seguidores · ' + (p.stats.siguiendo || 0) + ' seguidos';
     if (!p.contenido_oculto) {
@@ -1083,7 +1094,12 @@
       });
       accEl.appendChild(btnEdit);
     } else if (p.estado_relacion === 'amigo') {
-      accEl.appendChild(el('a', { href: '#chats', clase: 'btn-conectar', texto: 'chatear' }));
+      var btnChatPerfil = el('a', { href: '#', clase: 'btn-conectar', texto: 'chatear' });
+      btnChatPerfil.addEventListener('click', function (e) {
+        e.preventDefault();
+        abrirChatConAmigo(p.user_id, '@' + p.username);
+      });
+      accEl.appendChild(btnChatPerfil);
       var btnUnfAmigo = el('a', { href: '#', clase: 'btn-borrar', texto: 'dejar de seguir' });
       btnUnfAmigo.addEventListener('click', function (e) {
         e.preventDefault();
@@ -1162,43 +1178,7 @@
     }
   }
 
-  /* ---------- Bandeja de Chats (#chats) ---------- */
-  function renderPanelMP() {
-    var conDiv = $('mp-contactos');
-    if (!conDiv) return;
-
-    var maxId = 0;
-    estado.contactos.forEach(function (c) {
-      if (c.ultimo_msg_id > maxId) maxId = c.ultimo_msg_id;
-    });
-    if (maxId > estado.ultimoMsgGlobalVisto) {
-      estado.ultimoMsgGlobalVisto = maxId;
-      localStorage.setItem('daithona_last_mp_seen', String(maxId));
-    }
-
-    conDiv.innerHTML = '';
-    if (!estado.contactos.length) {
-      conDiv.appendChild(el('p', {
-        clase: 'vacio',
-        texto: 'aún no tienes amigos para chatear.'
-      }));
-    } else {
-      var lista = el('div', { clase: 'mp-lista-chats' });
-      estado.contactos.forEach(function (c) {
-        var activo = estado.chatActivo === c.otro_id;
-        var item = el('div', { clase: 'mp-item' + (activo ? ' activo' : '') });
-        var a = el('a', { href: '#', texto: c.etiqueta });
-        a.addEventListener('click', function (e) {
-          e.preventDefault();
-          abrirChatMP(c.otro_id, c.etiqueta);
-        });
-        item.appendChild(a);
-        lista.appendChild(item);
-      });
-      conDiv.appendChild(lista);
-    }
-  }
-
+  /* ---------- Chat Privado dentro de Amigos ---------- */
   function limpiarImagenMP() {
     if ($('mp-imagen')) $('mp-imagen').value = '';
     if ($('mp-preview-box')) $('mp-preview-box').hidden = true;
@@ -1227,7 +1207,7 @@
     }
     if ($('mp-chat-box')) $('mp-chat-box').hidden = true;
     limpiarImagenMP();
-    if (ruta().vista === 'chats') renderPanelMP();
+    if (ruta().vista === 'amigos') renderVistaAmigos();
   }
 
   async function abrirChatMP(otroId, etiqueta) {
@@ -1243,13 +1223,13 @@
     $('mp-input').value = '';
     actualizarContadorMP();
     limpiarImagenMP();
-    renderPanelMP();
+    if (ruta().vista === 'amigos') renderVistaAmigos();
 
     await refrescarMensajesChat(true);
 
     if (intervaloChat) clearInterval(intervaloChat);
     intervaloChat = setInterval(function () {
-      if (estado.chatActivo && ruta().vista === 'chats') {
+      if (estado.chatActivo && ruta().vista === 'amigos') {
         refrescarMensajesChat(false);
       }
     }, 3500);
@@ -1364,7 +1344,8 @@
 
   function renderInfoTablero(r) {
     var c = $('info-tablero');
-    c.hidden = r.vista !== 'tablero';
+    var ocultoPorBusquedaGlobal = estado.busquedaEjecutada && estado.tipoBusqueda !== 'posteos';
+    c.hidden = r.vista !== 'tablero' || ocultoPorBusquedaGlobal;
     if (c.hidden) return;
     var t = r.tableroObj;
     c.innerHTML = '';
@@ -2251,13 +2232,6 @@
     ir('');
   });
 
-  if ($('volver-desde-chats')) {
-    $('volver-desde-chats').addEventListener('click', function (e) {
-      e.preventDefault();
-      ir('');
-    });
-  }
-
   if ($('volver-desde-amigos')) {
     $('volver-desde-amigos').addEventListener('click', function (e) {
       e.preventDefault();
@@ -2709,7 +2683,7 @@
     });
   });
 
-  // Selector de tipo de búsqueda (solo cambia la selección dentro del buscador abierto, NO cambia la vista hasta enviar)
+  // Selector de tipo de búsqueda
   function seleccionarTipoBusqueda(nuevoTipo) {
     estado.tipoBusqueda = nuevoTipo;
     actualizarTabsBusqueda();
@@ -2752,7 +2726,7 @@
     render();
   });
 
-  // Sesión y Privacidad (Permitir seguidores y Cuenta Privada)
+  // Sesión y Privacidad
   if ($('toggle-ver-id')) {
     $('toggle-ver-id').addEventListener('click', function (e) {
       e.preventDefault();
@@ -2811,7 +2785,7 @@
     });
   }
 
-  // Controles del Chat
+  // Controles del Chat dentro de Amigos
   if ($('form-mp-enviar')) {
     $('mp-cerrar-chat').addEventListener('click', function (e) {
       e.preventDefault();
