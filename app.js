@@ -1,9 +1,7 @@
 /* =====================================================
-   DAITHONA - app.js (v3.6 Completo)
-   - Sin bordes blancos ni letras rojas (tonos celestes/blanquecinos)
-   - Sin "recuperar contraseña por correo"
-   - Función de seguidores integrada a "cuenta privada" (acepta/rechaza
-     solicitudes de seguimiento en "amigos")
+   DAITHONA - app.js (v3.7 Completo y Corregido)
+   - Sin errores de sintaxis (todos los clics funcionando)
+   - Tonos celestes y blanquecinos limpios
    ===================================================== */
 (function () {
   'use strict';
@@ -35,7 +33,7 @@
     orden: 'populares',
     fecha: null,
     texto: '',
-    tipoBusqueda: 'posteos', // 'posteos' | 'tablones' | 'usuarios'
+    tipoBusqueda: 'posteos',
     busquedaEjecutada: false,
     pagina: 1,
     mes: hoy.getMonth(),
@@ -864,7 +862,6 @@
     var siguiendoDiv = $('lista-siguiendo');
     if (!amigosDiv) return;
 
-    // 1. Solicitudes pendientes de aprobación (para cuenta privada)
     if (solBox && solDiv) {
       solDiv.innerHTML = '';
       solBox.hidden = estado.solicitudesPendientes.length === 0;
@@ -905,7 +902,6 @@
       });
     }
 
-    // 2. Amigos mutuos (con botón "chatear")
     amigosDiv.innerHTML = '';
     if (!estado.amigos.length) {
       amigosDiv.appendChild(el('p', {
@@ -958,7 +954,6 @@
       });
     }
 
-    // 3. Seguidores aceptados a los que aún no sigues de vuelta
     if (segVueltaBox && segVueltaDiv) {
       segVueltaDiv.innerHTML = '';
       segVueltaBox.hidden = estado.seguidoresSolo.length === 0;
@@ -993,7 +988,6 @@
       });
     }
 
-    // 4. Usuarios a los que sigues (incluye solicitudes pendientes a cuentas privadas)
     if (siguiendoBox && siguiendoDiv) {
       siguiendoDiv.innerHTML = '';
       siguiendoBox.hidden = estado.siguiendoSolo.length === 0;
@@ -1596,7 +1590,6 @@
     cont.innerHTML = '';
     resTabsDiv.innerHTML = '';
 
-    // Modo búsqueda ejecutada: USUARIOS
     if (estado.busquedaEjecutada && estado.tipoBusqueda === 'usuarios') {
       $('feed-titulo').textContent = estado.texto
         ? 'usuarios: «' + estado.texto + '»'
@@ -1617,7 +1610,6 @@
       return;
     }
 
-    // Modo búsqueda ejecutada: TABLONES
     if (estado.busquedaEjecutada && estado.tipoBusqueda === 'tablones') {
       $('feed-titulo').textContent = estado.texto
         ? 'tablones: «' + estado.texto + '»'
@@ -1653,7 +1645,6 @@
       return;
     }
 
-    // Modo normal / búsqueda de POSTEOS
     $('feed-titulo').textContent = r.vista === 'tablero' ? 'posts del tablón' : 'posts recientes';
 
     if (estado.cargando) {
@@ -1810,7 +1801,6 @@
     ]));
     cont.appendChild(art);
 
-    // Entregas continuas del autor (hilo de blog)
     var entCont = $('bitacora-entregas-lista');
     var entregas = p.entregas || [];
     entCont.innerHTML = '';
@@ -2266,6 +2256,132 @@
       if ($('r-preview-img')) $('r-preview-img').src = '';
     } else if (prefijo === 'b') {
       if ($('b-imagen')) $('b-imagen').value = '';
+      if ($('b-preview-box')) $('b-preview-box').hidden = true;
+      if ($('b-preview-img')) $('b-preview-img').src = '';
+    }
+  }
+
+  /* ---------- Cambio de pestaña en Crear Publicación ---------- */
+  function cambiarModoCreacion(modo) {
+    var esTablero = modo === 'tablero';
+    var esBitacora = modo === 'bitacora';
+    $('input-tipo').value = modo;
+
+    $('tab-tipo-post').className = 'tab-creacion' + (modo === 'post' ? ' activo' : '');
+    $('tab-tipo-post').setAttribute('aria-selected', String(modo === 'post'));
+    $('tab-tipo-bitacora').className = 'tab-creacion' + (esBitacora ? ' activo' : '');
+    $('tab-tipo-bitacora').setAttribute('aria-selected', String(esBitacora));
+    if ($('tab-tipo-tablero')) {
+      $('tab-tipo-tablero').className = 'tab-creacion' + (esTablero ? ' activo' : '');
+      $('tab-tipo-tablero').setAttribute('aria-selected', String(esTablero));
+    }
+
+    if ($('campo-opciones-bitacora')) {
+      $('campo-opciones-bitacora').hidden = !esBitacora;
+    }
+
+    if (esTablero) {
+      $('label-titulo').textContent = 'nombre del tablón *';
+      $('titulo').placeholder = 'ej: música electrónica, programación, libros...';
+      $('titulo').maxLength = 60;
+      $('label-contenido').textContent = 'descripción del tablón *';
+      $('contenido').placeholder = 'explica de qué trata este tablón...';
+      $('contenido').maxLength = 2000;
+      $('btn-publicar').textContent = 'crear tablón';
+    } else if (esBitacora) {
+      $('label-titulo').textContent = 'título del blog *';
+      $('titulo').placeholder = 'escribe un título para tu blog...';
+      $('titulo').maxLength = 100;
+      $('label-contenido').textContent = 'primera entrada *';
+      $('contenido').placeholder = 'escribe la primera parte (luego podrás seguir agregando más abajo)...';
+      $('contenido').maxLength = 5000;
+      $('btn-publicar').textContent = 'publicar blog';
+    } else {
+      $('label-titulo').textContent = 'título del post *';
+      $('titulo').placeholder = 'escribe un título claro...';
+      $('titulo').maxLength = 100;
+      $('label-contenido').textContent = 'contenido *';
+      $('contenido').placeholder = 'escribe aquí tu mensaje...';
+      $('contenido').maxLength = 5000;
+      $('btn-publicar').textContent = 'publicar post';
+    }
+    $('titulo').setCustomValidity('');
+    $('crear-contador').textContent = $('contenido').value.length + ' / ' + $('contenido').maxLength;
+  }
+
+  /* ---------- Eventos Globales ---------- */
+  window.addEventListener('hashchange', function () {
+    estado.pagina = 1;
+    render();
+  });
+
+  if ($('lightbox-cerrar')) $('lightbox-cerrar').addEventListener('click', cerrarLightbox);
+  if ($('lightbox')) {
+    $('lightbox').addEventListener('click', function (e) {
+      if (e.target === $('lightbox')) cerrarLightbox();
+    });
+  }
+  window.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && $('lightbox') && !$('lightbox').hidden) cerrarLightbox();
+  });
+
+  $('logo').addEventListener('click', function (e) {
+    e.preventDefault();
+    limpiarFiltros();
+    ir('');
+  });
+
+  if ($('volver-desde-amigos')) {
+    $('volver-desde-amigos').addEventListener('click', function (e) {
+      e.preventDefault();
+      ir('');
+    });
+  }
+  if ($('volver-desde-perfil')) {
+    $('volver-desde-perfil').addEventListener('click', function (e) {
+      e.preventDefault();
+      ir('');
+    });
+  }
+  if ($('volver-desde-acceso')) {
+    $('volver-desde-acceso').addEventListener('click', function (e) {
+      e.preventDefault();
+      ir('');
+    });
+  }
+  if ($('volver-desde-admin-db')) {
+    $('volver-desde-admin-db').addEventListener('click', function (e) {
+      e.preventDefault();
+      ir('');
+    });
+  }
+
+  // Pestañas de Base de Datos Admin
+  if ($('tab-db-usuarios')) {
+    $('tab-db-usuarios').addEventListener('click', function () {
+      estado.adminDbTab = 'usuarios';
+      renderContenidoAdminDB();
+    });
+  }
+  if ($('tab-db-tableros')) {
+    $('tab-db-tableros').addEventListener('click', function () {
+      estado.adminDbTab = 'tableros';
+      renderContenidoAdminDB();
+    });
+  }
+  if ($('tab-db-posts')) {
+    $('tab-db-posts').addEventListener('click', function () {
+      estado.adminDbTab = 'posts';
+      renderContenidoAdminDB();
+    });
+  }
+  if ($('admin-db-buscar')) {
+    $('admin-db-buscar').addEventListener('input', function () {
+      estado.adminDbFiltro = $('admin-db-buscar').value.trim();
+      renderContenidoAdminDB();
+    });
+  }
+
   // Pestañas y envío de Login / Registro / Restablecer Contraseña
   var timerReenvioCodigo = null;
   var timerReenvioReset = null;
