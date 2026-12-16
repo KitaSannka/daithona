@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="estilos.css?v=21">
+  <link rel="stylesheet" href="estilos.css?v=22">
 </head>
 <body>
 
@@ -83,8 +83,8 @@
             <p>sigue a cualquier usuario; cuando te siga de vuelta serán amigos y podrás abrir el chat privado desde amigos.</p>
           </details>
           <details class="faq-item">
-            <summary>¿cómo funciona la privacidad?</summary>
-            <p>en "tu sesión" puedes bloquear nuevos seguidores o hacer tu cuenta privada para que solo tus amigos vean lo que publicas.</p>
+            <summary>¿cómo funciona la cuenta privada?</summary>
+            <p>en "tu sesión" puedes hacer tu cuenta privada para aprobar o rechazar quién te sigue y que solo tus seguidores aceptados vean lo que publicas.</p>
           </details>
         </div>
       </section>
@@ -93,11 +93,19 @@
     <!-- ========== CENTRO: CONTENIDO PRINCIPAL ========== -->
     <main id="centro">
 
-      <!-- 1. Vista de Amigos, Seguimientos y Chat Privado (#amigos) -->
+      <!-- 1. Vista de Amigos, Solicitudes de Seguimiento y Chat Privado (#amigos) -->
       <section id="vista-amigos" hidden aria-label="Mis amigos y chats">
         <div class="barra-superior-vista">
           <a href="#" id="volver-desde-amigos">&lt; volver al foro</a>
           <span class="vista-etiqueta">amigos</span>
+        </div>
+
+        <!-- Solicitudes pendientes para aprobar/rechazar en cuenta privada -->
+        <div id="caja-solicitudes-seguimiento" class="panel-centro-caja" hidden>
+          <h2>solicitudes de seguimiento</h2>
+          <div class="amigos-cuerpo">
+            <div id="lista-solicitudes-seguimiento"></div>
+          </div>
         </div>
 
         <div class="panel-centro-caja">
@@ -226,8 +234,7 @@
             <label>confirmar nueva contraseña:
               <input type="password" id="pass-nueva-confirm" maxlength="30" placeholder="••••••••" autocomplete="new-password">
             </label>
-            <div class="acceso-botones">
-              <a href="#acceso" id="link-recuperar-desde-perfil">recuperar contraseña por correo</a>
+            <div class="form-acciones-pie">
               <button type="submit" id="btn-cambiar-password" class="btn-secundario">actualizar contraseña</button>
             </div>
           </form>
@@ -246,7 +253,7 @@
         </div>
       </section>
 
-      <!-- 1C. Vista de Iniciar Sesión, Crear Cuenta o Recuperar Contraseña (#acceso) -->
+      <!-- 1C. Vista de Iniciar Sesión o Crear Cuenta (#acceso) -->
       <section id="vista-acceso" hidden aria-label="Cuenta de usuario">
         <div class="barra-superior-vista">
           <a href="#" id="volver-desde-acceso">&lt; volver al foro</a>
@@ -259,7 +266,6 @@
             <div class="acceso-tabs" role="tablist">
               <button type="button" id="tab-auth-login" class="tab-creacion activo" role="tab" aria-selected="true">iniciar sesión</button>
               <button type="button" id="tab-auth-registro" class="tab-creacion" role="tab" aria-selected="false">crear cuenta</button>
-              <button type="button" id="tab-auth-recuperar" class="tab-creacion" role="tab" aria-selected="false">recuperar contraseña</button>
             </div>
 
             <form id="form-auth">
@@ -288,10 +294,6 @@
               <label id="campo-auth-password-confirm" hidden>confirmar contraseña *:
                 <input type="password" id="auth-password-confirm" maxlength="30" placeholder="••••••••" autocomplete="new-password">
               </label>
-
-              <p id="link-olvide-clave-wrap" class="auth-olvide-wrap">
-                <a href="#" id="btn-ir-recuperar">¿olvidaste tu contraseña?</a>
-              </p>
 
               <div class="acceso-botones">
                 <button type="button" id="btn-seguir-invitado" class="btn-secundario">continuar como invitado</button>
@@ -501,11 +503,6 @@
           <a href="#" id="toggle-ver-id">ver</a>
         </div>
 
-        <div class="sesion-fila">
-          <span id="estado-solicitudes-texto">permitir seguidores: sí</span>
-          <a href="#" id="toggle-solicitudes">bloquear</a>
-        </div>
-
         <div class="sesion-fila" id="fila-cuenta-privada">
           <span id="estado-privada-texto">cuenta: pública</span>
           <a href="#" id="toggle-cuenta-privada">privar</a>
@@ -529,6 +526,6 @@
     </div>
   </div>
 
-  <script src="app.js?v=20"></script>
+  <script src="app.js?v=21"></script>
 </body>
 </html>
