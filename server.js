@@ -1,16 +1,17 @@
 /* =====================================================
-   DAITHONA - server.js (v3.6 Completo)
-   Backend permanente con PostgreSQL (Neon), cuentas
-   verificadas por correo (Brevo o Resend), cuenta privada
-   con aprobación de seguidores, sistema de amigos mutuos,
-   tablones para usuarios registrados (máx. 3/día) y roles
-   de admin/moderador.
+   DAITHONA - server.js (v3.8 Completo y Optimizado)
+   Backend permanente con PostgreSQL (Neon), compresión
+   gzip nativa, cuentas verificadas por correo (Brevo o
+   Resend), cuenta privada con aprobación de seguidores,
+   amigos mutuos, tablones (máx. 3/día) y roles de
+   admin/moderador.
    ===================================================== */
 
 const express = require('express');
 const { Pool } = require('pg');
 const multer = require('multer');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const path = require('path');
 
 const app = express();
@@ -26,13 +27,14 @@ const BREVO_FROM_EMAIL = (process.env.BREVO_FROM_EMAIL || ADMIN_EMAIL || '').tri
 const RESEND_API_KEY = (process.env.RESEND_API_KEY || '').trim();
 const RESEND_FROM = (process.env.RESEND_FROM || 'Daithona <onboarding@resend.dev>').trim();
 
-// 1. Conexión a PostgreSQL (Neon)
+// 1. Conexión a PostgreSQL (Neon) con límites de tiempo para evitar consultas colgadas
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.DATABASE_URL ? { rejectUnauthorized: false } : false,
   max: 10,
   idleTimeoutMillis: 30000,
-  connectionTimeoutMillis: 10000
+  connectionTimeoutMillis: 10000,
+  statement_timeout: 15000
 });
 
 pool.on('error', (err) => {
@@ -404,6 +406,11 @@ function esUsuarioAdmin(u) {
   if (ADMIN_USERNAME && u.username_lower && u.username_lower === ADMIN_USERNAME) return true;
   return false;
 }
+
+function esStaff(actor) {
+  return Boolean(actor && actor.esCuenta && (actor.esAdmin || actor.esModerador));
+}
+
 async function enviarCorreoVerificacion(emailDestino, codigo, motivo) {
   const esReset = motivo === 'reset';
   const asunto = esReset
@@ -595,7 +602,7 @@ async function sonAmigosMutuos(idA, idB) {
   return res.rows[0].total >= 2;
 }
 
-// 5. Middlewares de seguridad, JSON y archivos estáticos
+// 5. Middlewares de seguridad, compresión gzip nativa, JSON y archivos estáticos
 app.disable('x-powered-by');
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -604,9 +611,40 @@ app.use((_req, res, next) => {
   next();
 });
 
+// Compresión gzip automática para respuestas JSON de /api (reduce drásticamente el tiempo de carga)
+app.use('/api', (req, res, next) => {
+  const origJson = res.json.bind(res);
+  res.json = (body) => {
+    if (res.headersSent) return res;
+    const jsonStr = JSON.stringify(body);
+    const accept = String(req.headers['accept-encoding'] || '');
+    if (jsonStr.length > 1024 && accept.includes('gzip')) {
+      zlib.gzip(Buffer.from(jsonStr, 'utf8'), (err, compressed) => {
+        if (res.headersSent) return;
+        if (err) {
+          res.setHeader('Content-Type', 'application/json; charset=utf-8');
+          return res.send(jsonStr);
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        return res.send(compressed);
+      });
+      return res;
+    }
+    return origJson(body);
+  };
+  next();
+});
+
 app.use(express.json({ limit: '50kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(express.static(__dirname));
+
+// Verificación rápida de estado del servidor
+app.get('/api/ping', (_req, res) => {
+  res.json({ ok: true, ts: Date.now() });
+});
 
 // 6. Rutas de Administrador (Base de Datos y Designación de Moderadores)
 app.get('/api/admin/base-datos', async (req, res) => {
@@ -1354,7 +1392,6 @@ app.get('/api/perfiles/:username', async (req, res) => {
     const loSigo = rels.siguiendoSet.has(perfil.user_id);
     const solicitudPendiente = rels.siguiendoPendienteSet.has(perfil.user_id);
     const meSigue = rels.seguidoresSet.has(perfil.user_id);
-    // En cuenta privada: solo el dueño, el admin o los seguidores aceptados pueden ver el contenido
     const puedeVerContenido = esMio || soyAdmin || !cuentaPrivada || loSigo || esAmigo;
 
     let estadoRelacion = 'ninguna';
@@ -1397,7 +1434,7 @@ app.get('/api/perfiles/:username', async (req, res) => {
   }
 });
 
-// Cambiar estado de Cuenta Privada (unifica el control de aprobación de seguidores)
+// Cambiar estado de Cuenta Privada
 app.post('/api/usuario/privacidad', async (req, res) => {
   try {
     const actor = await resolverActor(req);
@@ -1412,7 +1449,6 @@ app.post('/api/usuario/privacidad', async (req, res) => {
       [actor.userId, cuentaPrivada]
     );
 
-    // Si vuelve su cuenta pública, aceptar automáticamente cualquier solicitud pendiente
     if (!cuentaPrivada) {
       await pool.query(
         `UPDATE seguimientos SET estado = 'aceptado' WHERE seguido_id = $1 AND estado = 'pendiente'`,
@@ -1427,20 +1463,19 @@ app.post('/api/usuario/privacidad', async (req, res) => {
   }
 });
 
-// 8. Obtener datos públicos del foro (respetando cuentas privadas solo para seguidores aceptados)
+// 8. Obtener datos públicos del foro (optimizado para carga rápida)
 app.get('/api/datos', async (req, res) => {
   try {
     const actor = await resolverActor(req);
     const miId = actor ? actor.userId : null;
     const soyAdmin = Boolean(actor && actor.esCuenta && actor.esAdmin);
-    const [privRes, rels, usersRes, tabRes, postRes, respRes, entRes] = await Promise.all([
+
+    const [privRes, rels, usersRes, tabRes, postRes] = await Promise.all([
       pool.query('SELECT user_id, cuenta_privada FROM usuarios_privacidad'),
       obtenerRelacionesSeguimiento(miId),
       pool.query('SELECT username_lower, avatar, sin_marco_avatar FROM usuarios_registrados'),
-      pool.query('SELECT no, titulo, descripcion, nombre, autor_id, autor_username, thumb, fecha FROM tableros ORDER BY no DESC'),
-      pool.query('SELECT no, tablero, tipo, permite_comentarios, titulo, contenido, nombre, autor_id, autor_username, thumb, fecha, bump FROM posts ORDER BY bump DESC'),
-      pool.query('SELECT no, post_no, nombre, autor_id, autor_username, contenido, imagen, fecha, padre FROM respuestas ORDER BY no ASC'),
-      pool.query('SELECT no, post_no, contenido, imagen, fecha FROM bitacora_entregas ORDER BY no ASC')
+      pool.query('SELECT no, titulo, descripcion, nombre, autor_id, autor_username, thumb, fecha FROM tableros ORDER BY no DESC LIMIT 100'),
+      pool.query('SELECT no, tablero, tipo, permite_comentarios, titulo, contenido, nombre, autor_id, autor_username, thumb, fecha, bump FROM posts ORDER BY bump DESC LIMIT 150')
     ]);
 
     const privadaMap = {};
@@ -1478,14 +1513,28 @@ app.get('/api/datos', async (req, res) => {
       };
     });
 
-    const postsVisiblesSet = new Set();
-    postRes.rows.forEach((p) => {
-      if (puedeVerDe(p.autor_id)) postsVisiblesSet.add(p.no);
-    });
+    const postsVisibles = postRes.rows.filter((p) => puedeVerDe(p.autor_id));
+    const postNos = postsVisibles.map((p) => p.no);
+
+    let respRows = [];
+    let entRows = [];
+    if (postNos.length > 0) {
+      const [respRes, entRes] = await Promise.all([
+        pool.query(
+          'SELECT no, post_no, nombre, autor_id, autor_username, contenido, imagen, fecha, padre FROM respuestas WHERE post_no = ANY($1::int[]) ORDER BY no ASC',
+          [postNos]
+        ),
+        pool.query(
+          'SELECT no, post_no, contenido, imagen, fecha FROM bitacora_entregas WHERE post_no = ANY($1::int[]) ORDER BY no ASC',
+          [postNos]
+        )
+      ]);
+      respRows = respRes.rows;
+      entRows = entRes.rows;
+    }
 
     const mapaEntregas = {};
-    entRes.rows.forEach((e) => {
-      if (!postsVisiblesSet.has(e.post_no)) return;
+    entRows.forEach((e) => {
       if (!mapaEntregas[e.post_no]) mapaEntregas[e.post_no] = [];
       mapaEntregas[e.post_no].push({
         no: e.no,
@@ -1496,8 +1545,7 @@ app.get('/api/datos', async (req, res) => {
     });
 
     const mapaRespuestas = {};
-    respRes.rows.forEach((r) => {
-      if (!postsVisiblesSet.has(r.post_no)) return;
+    respRows.forEach((r) => {
       if (!puedeVerDe(r.autor_id)) return;
       if (!mapaRespuestas[r.post_no]) mapaRespuestas[r.post_no] = [];
       const rel = infoRelacionCon(r.autor_id);
@@ -1541,34 +1589,32 @@ app.get('/api/datos', async (req, res) => {
       };
     });
 
-    const postsCompletos = postRes.rows
-      .filter((p) => postsVisiblesSet.has(p.no))
-      .map((p) => {
-        const uname = p.autor_username || null;
-        const rel = infoRelacionCon(p.autor_id);
-        const avInfo = uname ? (avatarMap[uname.toLowerCase()] || {}) : {};
-        return {
-          no: p.no,
-          tablero: p.tablero,
-          tipo: p.tipo || 'post',
-          permite_comentarios: p.permite_comentarios !== false,
-          titulo: p.titulo,
-          contenido: p.contenido,
-          nombre: uname || p.nombre,
-          autor_username: uname,
-          autor_avatar: avInfo.avatar || null,
-          sin_marco_avatar: Boolean(avInfo.sin_marco_avatar),
-          es_mio: rel.esMio,
-          es_amigo: rel.esAmigo,
-          estado_relacion: rel.estadoRelacion,
-          puede_seguir: rel.puedeSeguir,
-          thumb: p.thumb,
-          fecha: p.fecha,
-          bump: p.bump,
-          entregas: mapaEntregas[p.no] || [],
-          respuestas: mapaRespuestas[p.no] || []
-        };
-      });
+    const postsCompletos = postsVisibles.map((p) => {
+      const uname = p.autor_username || null;
+      const rel = infoRelacionCon(p.autor_id);
+      const avInfo = uname ? (avatarMap[uname.toLowerCase()] || {}) : {};
+      return {
+        no: p.no,
+        tablero: p.tablero,
+        tipo: p.tipo || 'post',
+        permite_comentarios: p.permite_comentarios !== false,
+        titulo: p.titulo,
+        contenido: p.contenido,
+        nombre: uname || p.nombre,
+        autor_username: uname,
+        autor_avatar: avInfo.avatar || null,
+        sin_marco_avatar: Boolean(avInfo.sin_marco_avatar),
+        es_mio: rel.esMio,
+        es_amigo: rel.esAmigo,
+        estado_relacion: rel.estadoRelacion,
+        puede_seguir: rel.puedeSeguir,
+        thumb: p.thumb,
+        fecha: p.fecha,
+        bump: p.bump,
+        entregas: mapaEntregas[p.no] || [],
+        respuestas: mapaRespuestas[p.no] || []
+      };
+    });
 
     res.json({ tableros: tablerosSeguros, posts: postsCompletos });
   } catch (err) {
@@ -2377,7 +2423,7 @@ app.use((err, _req, res, _next) => {
 inicializarBD()
   .then(() => {
     app.listen(PORT, () => {
-      console.log(`Servidor de Daithona v3.6 corriendo en http://localhost:${PORT}`);
+      console.log(`Servidor de Daithona v3.8 corriendo en http://localhost:${PORT}`);
     });
   })
   .catch((err) => {
