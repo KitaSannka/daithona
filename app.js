@@ -1,7 +1,8 @@
 /* =====================================================
-   DAITHONA - app.js (v3.7 Completo y Corregido)
-   - Sin errores de sintaxis (todos los clics funcionando)
-   - Tonos celestes y blanquecinos limpios
+   DAITHONA - app.js (v3.8 Completo y Corregido)
+   - Tiempo de espera (AbortController) y botón de reintento
+     para evitar pantallas cargando infinitamente
+   - Carga paralela de sesión/amigos y publicaciones
    ===================================================== */
 (function () {
   'use strict';
@@ -39,6 +40,7 @@
     mes: hoy.getMonth(),
     anio: hoy.getFullYear(),
     cargando: true,
+    errorCarga: false,
     miId: null,
     cuenta: null,
     verMiId: false,
@@ -92,6 +94,19 @@
     var h = Object.assign({ 'x-user-token': USER_TOKEN }, extra || {});
     if (sessionToken) h['x-session-token'] = sessionToken;
     return h;
+  }
+
+  async function fetchConTimeout(url, opts, timeoutMs) {
+    var ms = timeoutMs || 20000;
+    var controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    var timer = controller ? setTimeout(function () { controller.abort(); }, ms) : null;
+    var opciones = Object.assign({}, opts || {});
+    if (controller && !opciones.signal) opciones.signal = controller.signal;
+    try {
+      return await fetch(url, opciones);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /* ---------- Utilidades DOM y Fechas ---------- */
@@ -201,28 +216,35 @@
   async function cargarDatosDesdeServidor(silencioso) {
     if (!silencioso) {
       estado.cargando = true;
+      estado.errorCarga = false;
       render();
+      cargarBandejaMP();
     }
     try {
-      var res = await fetch('/api/datos', { headers: headersAuth() });
+      var res = await fetchConTimeout('/api/datos', { headers: headersAuth() }, 25000);
       if (!res.ok) throw new Error('Error al obtener datos');
       var json = await res.json();
       datos.tableros = json.tableros || [];
       datos.posts = json.posts || [];
+      estado.errorCarga = false;
     } catch (e) {
+      estado.errorCarga = true;
       if (!silencioso) {
-        mostrarAviso($('feed'), 'no se pudo conectar con el servidor. recarga la página.', true);
+        mostrarAviso(
+          $('feed'),
+          'no se pudo conectar con el servidor (puede estar iniciando). intenta de nuevo.',
+          true
+        );
       }
     } finally {
       estado.cargando = false;
       render();
     }
-    if (!silencioso) cargarBandejaMP();
   }
 
   async function cargarBandejaMP() {
     try {
-      var res = await fetch('/api/mp/bandeja', { headers: headersAuth() });
+      var res = await fetchConTimeout('/api/mp/bandeja', { headers: headersAuth() }, 15000);
       if (!res.ok) return;
       var json = await res.json();
       estado.miId = json.miId;
@@ -748,9 +770,9 @@
       renderFeed(ruta());
     }
     try {
-      var res = await fetch('/api/usuarios/buscar?q=' + encodeURIComponent(query || ''), {
+      var res = await fetchConTimeout('/api/usuarios/buscar?q=' + encodeURIComponent(query || ''), {
         headers: headersAuth()
-      });
+      }, 15000);
       var data = await res.json();
       estado.usuariosBuscados = res.ok ? (data.usuarios || []) : [];
     } catch (e) {
@@ -1038,7 +1060,7 @@
     estado.perfilData = null;
     renderVistaPerfil(username);
     try {
-      var res = await fetch('/api/perfiles/' + encodeURIComponent(username), { headers: headersAuth() });
+      var res = await fetchConTimeout('/api/perfiles/' + encodeURIComponent(username), { headers: headersAuth() }, 15000);
       var data = await res.json();
       if (!res.ok) {
         estado.perfilData = { error: data.error || 'no se encontró este perfil.' };
@@ -1421,6 +1443,15 @@
       ul.appendChild(el('li', { clase: 'vacio', texto: 'cargando...' }));
       return;
     }
+    if (estado.errorCarga && !datos.tableros.length) {
+      var linkReint = el('a', { href: '#', texto: 'reintentar' });
+      linkReint.addEventListener('click', function (e) {
+        e.preventDefault();
+        cargarDatosDesdeServidor(false);
+      });
+      ul.appendChild(el('li', { clase: 'vacio' }, ['error al cargar · ', linkReint]));
+      return;
+    }
     if (!datos.tableros.length) {
       ul.appendChild(el('li', { clase: 'vacio', texto: 'sin tablones todavía.' }));
       return;
@@ -1649,6 +1680,20 @@
 
     if (estado.cargando) {
       cont.appendChild(el('p', { clase: 'vacio', texto: 'cargando publicaciones...' }));
+      $('paginacion').hidden = true;
+      return;
+    }
+
+    if (estado.errorCarga && !datos.posts.length) {
+      var btnReintentar = el('a', { href: '#', texto: 'reintentar carga' });
+      btnReintentar.addEventListener('click', function (e) {
+        e.preventDefault();
+        cargarDatosDesdeServidor(false);
+      });
+      cont.appendChild(el('p', { clase: 'vacio' }, [
+        'no se pudieron cargar las publicaciones · ',
+        btnReintentar
+      ]));
       $('paginacion').hidden = true;
       return;
     }
@@ -1923,7 +1968,7 @@
     estado.adminDbCargando = true;
     renderContenidoAdminDB();
     try {
-      var res = await fetch('/api/admin/base-datos', { headers: headersAuth() });
+      var res = await fetchConTimeout('/api/admin/base-datos', { headers: headersAuth() }, 20000);
       var data = await res.json();
       if (!res.ok) {
         mostrarAviso($('vista-admin-db'), data.error || 'no se pudo cargar la base de datos.', true);
@@ -2865,7 +2910,7 @@
     render();
   });
 
-  // Sesión y Cuenta Privada (incluye aprobación de seguidores)
+  // Sesión y Cuenta Privada
   if ($('toggle-ver-id')) {
     $('toggle-ver-id').addEventListener('click', function (e) {
       e.preventDefault();
